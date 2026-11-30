@@ -17,6 +17,7 @@ from .modules import (
     JobsModule,
     MotionsModule,
     OrgModule,
+    PosesModule,
     TtmModule,
     VtmModule,
 )
@@ -118,6 +119,7 @@ class Uthana:
             self._log_init()
 
         self.ttm = TtmModule(self)
+        self.poses = PosesModule(self)
         self.vtm = VtmModule(self)
         self.characters = CharactersModule(self)
         self.motions = MotionsModule(self)

@@ -6,6 +6,7 @@ from .characters import CharactersModule
 from .jobs import JobsModule
 from .motions import MotionsModule
 from .org import OrgModule
+from .poses import PosesModule
 from .ttm import TtmModule
 from .vtm import VtmModule
 
@@ -14,6 +15,7 @@ __all__ = [
     "JobsModule",
     "MotionsModule",
     "OrgModule",
+    "PosesModule",
     "TtmModule",
     "VtmModule",
 ]

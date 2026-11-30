@@ -681,3 +681,26 @@ async def test_webm_upload_rejected_before_network(tmp_path, filename):
             await client.vtm.create(str(source))
     finally:
         client.close()
+
+
+@pytest.mark.asyncio
+async def test_pose_upload_snapshot(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        operation, mapping, content, filename = multipart(request)
+        assert operation["variables"] == {
+            "file": None,
+            "motion_name": "pose",
+            "character_id": "cTarget",
+            "request_id": "sample",
+        }
+        assert mapping == {"0": ["variables.file"]}
+        assert (filename, content) == ("pose.webp", b"sample image")
+        return httpx.Response(200, json={"data": {"create_image_to_pose": {"job": {"id": "job1"}}}})
+
+    client = client_for(handler)
+    path = tmp_path / "pose.webp"
+    path.write_bytes(b"sample image")
+    assert await client.poses.create(path, character_id="cTarget", request_id="sample") == {
+        "id": "job1"
+    }
+    client.close()
