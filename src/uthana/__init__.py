@@ -39,6 +39,7 @@ from .types import (
     UthanaCharacters,
     UthanaError,
     VideoToMotionResult,
+    VideoTrim,
     VtmModelType,
     detect_mesh_format,
 )
@@ -78,6 +79,7 @@ __all__ = [
     "UthanaCharacters",
     "UthanaError",
     "VideoToMotionResult",
+    "VideoTrim",
     "VtmModelType",
     "detect_mesh_format",
     "detect_file_format",

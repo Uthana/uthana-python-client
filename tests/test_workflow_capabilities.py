@@ -372,6 +372,40 @@ async def test_video_snapshot_alias_and_explicit_name(
 
 
 @pytest.mark.asyncio
+async def test_video_trim_uses_multipart_and_preserves_limit_error(tmp_path: Path) -> None:
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"source")
+    trim = {"start_seconds": 2, "duration_seconds": 70}
+    details = {
+        "duration_seconds": 70,
+        "processing_fps": 30,
+        "max_frames": 1902,
+        "max_seconds": 63.4,
+    }
+
+    def handler(request):
+        operation, mapping, content, _filename = multipart(request)
+        assert "trim: $trim" in operation["query"]
+        assert operation["variables"]["trim"] == trim
+        assert mapping == {"0": ["variables.file"]}
+        assert content == b"source"
+        return httpx.Response(
+            200,
+            json={"errors": [{"message": "Trim the video to 63.4 seconds", "details": details}]},
+        )
+
+    client = client_for(handler)
+    try:
+        with pytest.raises(UthanaError, match="63.4 seconds") as error:
+            await client.vtm.create(str(clip), trim=trim)
+        assert error.value.response_data["errors"][0]["details"] == details
+        with pytest.raises(UthanaError, match="63.4 seconds"):
+            await client.vtm.create(str(clip), trim=trim, max_bytes=100)
+    finally:
+        client.close()
+
+
+@pytest.mark.asyncio
 async def test_video_file_reuses_snapshot(tmp_path: Path) -> None:
     source = tmp_path / "video.mov"
     source.write_bytes(b"snapshot")

@@ -114,6 +114,20 @@ mutation CreateVideoToMotion($file: Upload!, $motion_name: String!, $model: Stri
 }
 """
 
+    CREATE_TRIMMED_VIDEO_TO_MOTION = """
+mutation CreateVideoToMotion(
+    $file: Upload!, $motion_name: String!, $model: String, $trim: VideoTrimInput!
+) {
+    create_video_to_motion(file: $file, motion_name: $motion_name, model: $model, trim: $trim) {
+        job {
+            id
+            status
+            model
+        }
+    }
+}
+"""
+
     CREATE_TEXT_TO_MOTION_JOB = """
 mutation CreateTextToMotionJob(
     $prompt: String!,

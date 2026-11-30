@@ -9,7 +9,7 @@ import os
 
 from ..graphql import q
 from ..models import models
-from ..types import VideoToMotionResult, VtmModelType
+from ..types import VideoToMotionResult, VideoTrim, VtmModelType
 from ..utils import _validate_upload_limit, normalize_model_name, prepare_video_to_motion
 from ._base import _BaseModule
 
@@ -25,6 +25,7 @@ class VtmModule(_BaseModule):
         *,
         motion_name: str | None = None,
         model: VtmModelType | None = None,
+        trim: VideoTrim | None = None,
         max_bytes: int | None = None,
     ) -> VideoToMotionResult:
         """Extract motion capture data from a video; poll the returned job with jobs.get().
@@ -52,6 +53,7 @@ class VtmModule(_BaseModule):
             content,
             motion_name=variables["motion_name"],
             model=model,
+            trim=trim,
             max_bytes=max_bytes,
         )
 
@@ -61,11 +63,14 @@ class VtmModule(_BaseModule):
         *,
         motion_name: str | None = None,
         model: VtmModelType | None = None,
+        trim: VideoTrim | None = None,
         max_bytes: int | None = None,
     ) -> VideoToMotionResult:
         """Extract motion capture from video (sync). Returns job to poll via jobs.get_sync()."""
         return asyncio.run(
-            self.create(file_path, motion_name=motion_name, model=model, max_bytes=max_bytes)
+            self.create(
+                file_path, motion_name=motion_name, model=model, trim=trim, max_bytes=max_bytes
+            )
         )
 
     async def create_from_bytes(
@@ -75,6 +80,7 @@ class VtmModule(_BaseModule):
         *,
         motion_name: str | None = None,
         model: VtmModelType | None = None,
+        trim: VideoTrim | None = None,
         max_bytes: int | None = VIDEO_UPLOAD_MAX_BYTES,
     ) -> VideoToMotionResult:
         """Submit a video byte snapshot without reopening a local file.
@@ -96,7 +102,7 @@ class VtmModule(_BaseModule):
             model if model is not None else models.vtm.default
         )
         return await self._client._graphql(
-            q.CREATE_VIDEO_TO_MOTION,
+            _video_query(variables, trim),
             variables,
             upload=(filename, content),
             path="create_video_to_motion.job",
@@ -110,6 +116,7 @@ class VtmModule(_BaseModule):
         *,
         motion_name: str | None = None,
         model: VtmModelType | None = None,
+        trim: VideoTrim | None = None,
         max_bytes: int | None = VIDEO_UPLOAD_MAX_BYTES,
     ) -> VideoToMotionResult:
         """Submit a video byte snapshot (sync)."""
@@ -119,6 +126,14 @@ class VtmModule(_BaseModule):
                 content,
                 motion_name=motion_name,
                 model=model,
+                trim=trim,
                 max_bytes=max_bytes,
             )
         )
+
+
+def _video_query(variables, trim):
+    if trim is None:
+        return q.CREATE_VIDEO_TO_MOTION
+    variables["trim"] = trim
+    return q.CREATE_TRIMMED_VIDEO_TO_MOTION

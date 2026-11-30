@@ -267,6 +267,17 @@ class CreateFromGeneratedImageResult:
 VideoToMotionResult = Job
 
 
+class VideoTrim(TypedDict, total=False):
+    """One inclusive start and an exclusive end or length, in seconds or source frames."""
+
+    start_seconds: float
+    end_seconds: float
+    duration_seconds: float
+    start_frame: int
+    end_frame: int
+    frame_count: int
+
+
 # -----------------------------------------------------------------------------
 # Constants and literals
 # -----------------------------------------------------------------------------
