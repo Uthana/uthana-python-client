@@ -49,7 +49,9 @@ POLICY_CLEANUP_TIMEOUT_SECONDS = 1
 class _PolicyResponseCleanupError(Error):
     """The policy connection could not be released safely."""
 
-    status_code: int | None = None
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+        super().__init__("Could not release the upload policy response. No upload was submitted.")
 
 
 def _unauthenticated_upload_policy_error() -> UthanaError:
@@ -61,8 +63,9 @@ def _unauthenticated_upload_policy_error() -> UthanaError:
 class _DeadlineResponseStream(httpx.AsyncByteStream):
     """Allow HTTPX to release the response even after the read deadline."""
 
-    def __init__(self, stream: httpx.AsyncByteStream) -> None:
+    def __init__(self, stream: httpx.AsyncByteStream, *, status_code: int) -> None:
         self._stream = stream
+        self._status_code = status_code
         self.read_failed = False
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
@@ -78,9 +81,7 @@ class _DeadlineResponseStream(httpx.AsyncByteStream):
             with fail_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True):
                 await self._stream.aclose()
         except Exception:
-            raise _PolicyResponseCleanupError(
-                "Could not release the upload policy response. No upload was submitted."
-            ) from None
+            raise _PolicyResponseCleanupError(self._status_code) from None
 
 
 class Uthana:
@@ -233,7 +234,11 @@ class Uthana:
                 ):
                     await clients.aclose()
                 if error.status_code == 401:
-                    raise _unauthenticated_upload_policy_error() from None
+                    raise UthanaError(
+                        401,
+                        "Could not release the HTTP 401 policy response. No upload was submitted.",
+                        kind="http",
+                    ) from None
                 raise
 
     async def _request_bytes(
@@ -264,7 +269,9 @@ class Uthana:
             nonlocal observed_policy_response
             observed_policy_response = response
             if isinstance(response.stream, httpx.AsyncByteStream):
-                response.stream = _DeadlineResponseStream(response.stream)
+                response.stream = _DeadlineResponseStream(
+                    response.stream, status_code=response.status_code
+                )
 
         def policy_denied_authentication(failure: Exception) -> bool:
             if policy_status == 401:
@@ -328,9 +335,6 @@ class Uthana:
                         )
                     return data
 
-        except _PolicyResponseCleanupError as error:
-            error.status_code = 401 if policy_denied_authentication(error) else None
-            raise
         except (TimeoutError, httpx.RequestError) as error:
             if policy_denied_authentication(error):
                 raise _unauthenticated_upload_policy_error() from None

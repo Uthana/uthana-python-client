@@ -247,10 +247,12 @@ def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
 
 @pytest.mark.parametrize("discard", ["timeout", "error"])
 @pytest.mark.parametrize("status", [200, 401])
+@pytest.mark.parametrize("custom_auth", [True, False])
 def test_sync_upload_stops_when_policy_transport_cannot_be_released(
     monkeypatch: pytest.MonkeyPatch,
     discard: str,
     status: int,
+    custom_auth: bool,
 ) -> None:
     monkeypatch.setattr(client_module, "POLICY_CLEANUP_TIMEOUT_SECONDS", 0.01)
     calls = []
@@ -273,7 +275,15 @@ def test_sync_upload_stops_when_policy_transport_cannot_be_released(
                 raise OSError("Transport discard failed")
             await asyncio.Event().wait()
 
-    client = Uthana("synthetic", telemetry=False, trust_env=False, transport=StalledTransport())
+    class ResponseAuth(httpx.Auth):
+        requires_response_body = True
+
+    client = Uthana(
+        access_token=ResponseAuth() if custom_auth else "synthetic",
+        telemetry=False,
+        trust_env=False,
+        transport=StalledTransport(),
+    )
     with pytest.raises(Error, match="No upload was submitted") as failure:
         client.characters.create_from_bytes_sync("character.glb", b"glTF")
     if status == 401:
