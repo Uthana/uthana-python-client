@@ -64,15 +64,20 @@ class CharactersModule(_BaseModule):
             variables["name"] = name
         with open(file, "rb") as source:
             if max_bytes is None:
-                await self._client.org._check_upload_size(
-                    "character_mesh", os.fstat(source.fileno()).st_size, timeout=timeout
-                )
-                data = await self._client._graphql(
-                    q.CREATE_CHARACTER,
-                    variables,
-                    upload=(f"{source_name}.{ext}", source),
-                    timeout=timeout,
-                )
+                async with self._client._new_http_client() as http_client:
+                    await self._client.org._check_upload_size(
+                        "character_mesh",
+                        os.fstat(source.fileno()).st_size,
+                        timeout=timeout,
+                        http_client=http_client,
+                    )
+                    data = await self._client._graphql(
+                        q.CREATE_CHARACTER,
+                        variables,
+                        upload=(f"{source_name}.{ext}", source),
+                        timeout=timeout,
+                        http_client=http_client,
+                    )
                 return self._client._build_character_output(result={"data": data}, ext=ext)
             content = source.read(max_bytes + 1)
         return await self.create_from_bytes(
@@ -150,13 +155,17 @@ class CharactersModule(_BaseModule):
             "rerig_target": rerig_target,
             "include_fingers": include_fingers,
         }
-        await self._client.org._check_upload_size("character_mesh", len(content), timeout=timeout)
-        data = await self._client._graphql(
-            q.CREATE_CHARACTER,
-            variables,
-            upload=(filename, content),
-            timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
-        )
+        async with self._client._new_http_client() as http_client:
+            await self._client.org._check_upload_size(
+                "character_mesh", len(content), timeout=timeout, http_client=http_client
+            )
+            data = await self._client._graphql(
+                q.CREATE_CHARACTER,
+                variables,
+                upload=(filename, content),
+                timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
+                http_client=http_client,
+            )
         return self._client._build_character_output(result={"data": data}, ext=ext)
 
     def create_from_bytes_sync(
@@ -303,30 +312,36 @@ class CharactersModule(_BaseModule):
         if not file:
             raise UthanaError(400, "file is required (.png, .jpg, .jpeg)")
         _validate_upload_limit(max_bytes)
-        with open(file, "rb") as source:
-            upload_content: bytes | BinaryIO = source
-            size_bytes = os.fstat(source.fileno()).st_size
-            if max_bytes is not None:
-                content = source.read(max_bytes + 1)
-                if not content or len(content) > max_bytes:
-                    raise ValueError("Image upload must be nonempty and fit max_bytes")
-                upload_content = content
-                size_bytes = len(content)
-            await self._client.org._check_upload_size("character_image", size_bytes)
-            data = await self._client._graphql(
-                q.CREATE_IMAGE_FROM_IMAGE,
-                {"file": None},
-                upload=(os.path.basename(file), upload_content),
-                path="create_image_from_image",
+        async with self._client._new_http_client() as http_client:
+            with open(file, "rb") as source:
+                upload_content: bytes | BinaryIO = source
+                size_bytes = os.fstat(source.fileno()).st_size
+                if max_bytes is not None:
+                    content = source.read(max_bytes + 1)
+                    if not content or len(content) > max_bytes:
+                        raise ValueError("Image upload must be nonempty and fit max_bytes")
+                    upload_content = content
+                    size_bytes = len(content)
+                await self._client.org._check_upload_size(
+                    "character_image", size_bytes, http_client=http_client
+                )
+                data = await self._client._graphql(
+                    q.CREATE_IMAGE_FROM_IMAGE,
+                    {"file": None},
+                    upload=(os.path.basename(file), upload_content),
+                    path="create_image_from_image",
+                    http_client=http_client,
+                )
+            data = data or {}
+            character_id = data.get("character_id", "")
+            image = data.get("image") or {}
+            if not character_id or not image.get("key"):
+                raise UthanaError(
+                    502, "Image upload returned no character or image key", kind="invalid_response"
+                )
+            return await self._finalize_from_image(
+                character_id, image.get("key", ""), name, http_client=http_client
             )
-        data = data or {}
-        character_id = data.get("character_id", "")
-        image = data.get("image") or {}
-        if not character_id or not image.get("key"):
-            raise UthanaError(
-                502, "Image upload returned no character or image key", kind="invalid_response"
-            )
-        return await self._finalize_from_image(character_id, image.get("key", ""), name)
 
     def create_from_image_sync(
         self,
@@ -364,14 +379,18 @@ class CharactersModule(_BaseModule):
             raise ValueError("Choose a PNG or JPEG filename")
         if not isinstance(content, bytes) or not content or len(content) > max_bytes:
             raise ValueError("Image snapshot must be nonempty bytes and fit max_bytes")
-        await self._client.org._check_upload_size("character_image", len(content), timeout=timeout)
-        data = await self._client._graphql(
-            q.CREATE_IMAGE_FROM_IMAGE,
-            {"file": None},
-            upload=(os.path.basename(filename), content),
-            path="create_image_from_image",
-            timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
-        )
+        async with self._client._new_http_client() as http_client:
+            await self._client.org._check_upload_size(
+                "character_image", len(content), timeout=timeout, http_client=http_client
+            )
+            data = await self._client._graphql(
+                q.CREATE_IMAGE_FROM_IMAGE,
+                {"file": None},
+                upload=(os.path.basename(filename), content),
+                path="create_image_from_image",
+                timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
+                http_client=http_client,
+            )
         character_id = data.get("character_id") if isinstance(data, dict) else None
         image = data.get("image") if isinstance(data, dict) else None
         if (
@@ -613,6 +632,7 @@ class CharactersModule(_BaseModule):
         *,
         include_fingers: bool | None = None,
         timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> CreateFromGeneratedImageResult:
         """CREATE_CHARACTER_FROM_IMAGE — shared finalization step."""
         variables: dict = {
@@ -628,6 +648,7 @@ class CharactersModule(_BaseModule):
             variables,
             path="create_character_from_image",
             timeout=timeout,
+            http_client=http_client,
         )
         data = data or {}
         return CreateFromGeneratedImageResult(

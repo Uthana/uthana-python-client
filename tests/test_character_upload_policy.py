@@ -3,11 +3,13 @@
 import asyncio
 import json
 from pathlib import Path
+from typing import AsyncIterator
 
 import httpx
 import pytest
 
 from uthana import Uthana, UthanaError
+from uthana.modules import org
 
 
 @pytest.mark.asyncio
@@ -130,29 +132,43 @@ async def test_policy_preserves_split_timeouts_without_using_read_as_total_deadl
         )
 
 
-def test_sync_upload_starts_after_timed_out_policy_transport_has_closed() -> None:
+def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(org, "UPLOAD_POLICY_TIMEOUT_SECONDS", 0.02)
+
+    class TrickleResponse(httpx.AsyncByteStream):
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            while True:
+                yield b" "
+                await asyncio.sleep(0.001)
+
+        async def aclose(self) -> None:
+            self.closed = True
+
     class UploadTransport(httpx.AsyncBaseTransport):
         def __init__(self) -> None:
-            self.policy_closed = False
-            self.close_count = 0
+            self.closed = False
+            self.stream = TrickleResponse()
 
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            assert not self.closed
             if "application/json" in request.headers["content-type"]:
-                assert request.extensions["timeout"]["read"] == 5
-                raise httpx.ReadTimeout("Policy lookup timed out", request=request)
-            assert self.policy_closed
-            assert self.close_count == 1
+                assert request.extensions["timeout"]["read"] == 0.02
+                return httpx.Response(200, stream=self.stream)
+            assert self.stream.closed
             return httpx.Response(
                 200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
             )
 
         async def aclose(self) -> None:
-            await asyncio.sleep(0)
-            self.close_count += 1
-            self.policy_closed = True
+            self.closed = True
 
     transport = UploadTransport()
     client = Uthana("synthetic", telemetry=False, trust_env=False, transport=transport)
     result = client.characters.create_from_bytes_sync("character.glb", b"glTF")
     assert result.character_id == "ch1"
-    assert transport.close_count == 2
+    assert transport.closed

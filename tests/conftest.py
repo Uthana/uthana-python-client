@@ -32,4 +32,4 @@ def pytest_report_header(config):
 @pytest.fixture
 def without_upload_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep existing transport tests focused on their upload and generation requests."""
-    monkeypatch.setattr(OrgModule, "get_upload_limit", AsyncMock(return_value=None))
+    monkeypatch.setattr(OrgModule, "_get_upload_limit", AsyncMock(return_value=None))

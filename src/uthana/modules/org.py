@@ -9,6 +9,7 @@ import datetime
 from collections.abc import Sequence
 
 import httpx
+from anyio import fail_after
 
 from ..graphql import q
 from ..types import LedgerEntry, Org, User, UthanaError
@@ -123,8 +124,20 @@ class OrgModule(_BaseModule):
         self, category: str, *, timeout: float | httpx.Timeout | None = None
     ) -> int | None:
         """Return the organization's upload limit in bytes when available."""
+        return await self._get_upload_limit(category, timeout=timeout)
+
+    async def _get_upload_limit(
+        self,
+        category: str,
+        *,
+        timeout: float | httpx.Timeout | None,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> int | None:
         policies: object = await self._client._graphql(
-            "query { org { upload_limits } }", path="org.upload_limits", timeout=timeout
+            "query { org { upload_limits } }",
+            path="org.upload_limits",
+            timeout=timeout,
+            http_client=http_client,
         )
         if isinstance(policies, list):
             for policy in policies:
@@ -134,7 +147,12 @@ class OrgModule(_BaseModule):
         return None
 
     async def _check_upload_size(
-        self, category: str, size_bytes: int, *, timeout: float | httpx.Timeout | None = None
+        self,
+        category: str,
+        size_bytes: int,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient,
     ) -> None:
         upload_timeout = timeout if timeout is not None else self._client._timeout
         phases = (
@@ -150,10 +168,17 @@ class OrgModule(_BaseModule):
                 for phase, seconds in phases.items()
             }
         )
+        deadline = (
+            min(upload_timeout, UPLOAD_POLICY_TIMEOUT_SECONDS)
+            if isinstance(upload_timeout, (int, float))
+            else UPLOAD_POLICY_TIMEOUT_SECONDS
+        )
         try:
-            # Keep the lookup sequential so its client closes before a shared transport is reused.
-            limit = await self.get_upload_limit(category, timeout=policy_timeout)
-        except (UthanaError, httpx.RequestError):
+            with fail_after(deadline):
+                limit = await self._get_upload_limit(
+                    category, timeout=policy_timeout, http_client=http_client
+                )
+        except (UthanaError, httpx.RequestError, TimeoutError):
             # Older servers and temporary lookup failures leave enforcement to the upload API.
             return
         if limit is not None and size_bytes > limit:

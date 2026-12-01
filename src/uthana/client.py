@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from contextlib import nullcontext
 from importlib.metadata import version as _pkg_version
 from typing import BinaryIO, Generator, TypeVar, cast, overload
 
@@ -167,6 +168,15 @@ class Uthana:
             return None
         return result if isinstance(result, dict) else None
 
+    def _new_http_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            auth=self._auth,
+            timeout=self._timeout,
+            transport=self._transport,
+            trust_env=self._trust_env,
+            follow_redirects=False,
+        )
+
     async def _request_bytes(
         self,
         method: str,
@@ -174,6 +184,7 @@ class Uthana:
         *,
         max_bytes: int | None = None,
         mutating: bool = False,
+        http_client: httpx.AsyncClient | None = None,
         **kwargs,
     ) -> bytes:
         """Read a response with optional decoded-byte bounds and no automatic retries.
@@ -183,13 +194,8 @@ class Uthana:
         failures after a write. Redirects are never followed, including for authenticated URLs.
         """
         self._validate_response_limit(max_bytes)
-        async with httpx.AsyncClient(
-            auth=self._auth,
-            timeout=self._timeout,
-            transport=self._transport,
-            trust_env=self._trust_env,
-            follow_redirects=False,
-        ) as client:
+        context = nullcontext(http_client) if http_client is not None else self._new_http_client()
+        async with context as client:
             async with client.stream(method, url, follow_redirects=False, **kwargs) as response:
                 body = bytearray()
                 # Retain the known HTTP status even if an error page is enormous. Successful
@@ -235,6 +241,7 @@ class Uthana:
         return_type: None = None,
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> dict: ...
 
     @overload
@@ -248,6 +255,7 @@ class Uthana:
         return_type: type[_T],
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> _T: ...
 
     async def _graphql(
@@ -260,6 +268,7 @@ class Uthana:
         return_type: type[_T] | None = None,
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> dict | _T:
         """Execute a single GraphQL operation with optional upload and timeout.
 
@@ -285,6 +294,8 @@ class Uthana:
         kwargs["headers"] = {"Accept": "application/json"}
         if timeout is not None:
             kwargs["timeout"] = timeout
+        if http_client is not None:
+            kwargs["http_client"] = http_client
         body = await self._request_bytes(
             "POST", self.graphql_url, max_bytes=response_limit, mutating=mutating, **kwargs
         )
