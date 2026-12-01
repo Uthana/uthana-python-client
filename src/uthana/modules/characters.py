@@ -65,7 +65,7 @@ class CharactersModule(_BaseModule):
         with open(file, "rb") as source:
             if max_bytes is None:
                 await self._client.org._check_upload_size(
-                    "character_mesh", os.fstat(source.fileno()).st_size
+                    "character_mesh", os.fstat(source.fileno()).st_size, timeout=timeout
                 )
                 data = await self._client._graphql(
                     q.CREATE_CHARACTER,
@@ -150,7 +150,7 @@ class CharactersModule(_BaseModule):
             "rerig_target": rerig_target,
             "include_fingers": include_fingers,
         }
-        await self._client.org._check_upload_size("character_mesh", len(content))
+        await self._client.org._check_upload_size("character_mesh", len(content), timeout=timeout)
         data = await self._client._graphql(
             q.CREATE_CHARACTER,
             variables,
@@ -364,7 +364,7 @@ class CharactersModule(_BaseModule):
             raise ValueError("Choose a PNG or JPEG filename")
         if not isinstance(content, bytes) or not content or len(content) > max_bytes:
             raise ValueError("Image snapshot must be nonempty bytes and fit max_bytes")
-        await self._client.org._check_upload_size("character_image", len(content))
+        await self._client.org._check_upload_size("character_image", len(content), timeout=timeout)
         data = await self._client._graphql(
             q.CREATE_IMAGE_FROM_IMAGE,
             {"file": None},

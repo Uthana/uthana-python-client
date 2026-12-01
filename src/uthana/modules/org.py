@@ -117,11 +117,13 @@ class OrgModule(_BaseModule):
         """Get current organization information including quota (sync)."""
         return asyncio.run(self.get_org())
 
-    async def get_upload_limit(self, category: str) -> int | None:
+    async def get_upload_limit(
+        self, category: str, *, timeout: float | httpx.Timeout | None = None
+    ) -> int | None:
         """Return the organization's upload limit in bytes when available."""
         try:
             policies: object = await self._client._graphql(
-                "query { org { upload_limits } }", path="org.upload_limits"
+                "query { org { upload_limits } }", path="org.upload_limits", timeout=timeout
             )
         except (UthanaError, httpx.RequestError):
             # Older servers and temporary lookup failures leave enforcement to the upload API.
@@ -133,8 +135,10 @@ class OrgModule(_BaseModule):
                     return limit if type(limit) is int and limit > 0 else None
         return None
 
-    async def _check_upload_size(self, category: str, size_bytes: int) -> None:
-        limit = await self.get_upload_limit(category)
+    async def _check_upload_size(
+        self, category: str, size_bytes: int, *, timeout: float | httpx.Timeout | None = None
+    ) -> None:
+        limit = await self.get_upload_limit(category, timeout=timeout)
         if limit is not None and size_bytes > limit:
             raise ValueError(
                 f"Your organization can upload files up to {limit / (1024 * 1024):g} MiB "

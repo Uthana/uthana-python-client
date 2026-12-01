@@ -58,6 +58,6 @@ async def test_character_upload_can_reach_a_server_without_policy_metadata(failu
     client = Uthana(
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
-    result = await client.characters.create_from_bytes("character.glb", b"glTF")
+    result = await client.characters.create_from_bytes("character.glb", b"glTF", timeout=1)
     assert result.character_id == "ch1"
-    assert len(requests) == 2
+    assert [request.extensions["timeout"]["read"] for request in requests] == [1, 1]
