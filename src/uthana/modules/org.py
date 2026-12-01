@@ -132,9 +132,12 @@ class OrgModule(_BaseModule):
             return None
         policy_timeout, deadline = self._upload_policy_timeouts(timeout)
         async with self._client._upload_http_client() as http_client:
-            return await self._get_upload_limit(
+            limit = await self._get_upload_limit(
                 category, timeout=policy_timeout, http_client=http_client, deadline=deadline
             )
+
+        await checkpoint()
+        return limit
 
     def get_upload_limit_sync(
         self, category: str, *, timeout: float | httpx.Timeout | None = None

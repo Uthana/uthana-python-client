@@ -404,7 +404,8 @@ async def test_upload_policy_does_not_bypass_response_memory_limit_with_custom_a
 
 
 @pytest.mark.asyncio
-async def test_cancellation_during_shielded_policy_close_prevents_submission() -> None:
+@pytest.mark.parametrize("standalone", [False, True])
+async def test_cancellation_during_shielded_policy_close(standalone: bool) -> None:
     requests = []
 
     class CancellingResponse(httpx.AsyncByteStream):
@@ -424,8 +425,11 @@ async def test_cancellation_during_shielded_policy_close_prevents_submission() -
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
     with CancelScope() as scope:
-        await client.characters.create_from_bytes("character.glb", b"glTF")
-        pytest.fail("The cancelled policy check proceeded to upload")
+        if standalone:
+            await client.org.get_upload_limit("character_mesh")
+        else:
+            await client.characters.create_from_bytes("character.glb", b"glTF")
+        pytest.fail("The cancelled policy check completed")
     assert scope.cancelled_caught
     assert len(requests) == 1
 
