@@ -126,6 +126,12 @@ class OrgModule(_BaseModule):
         """Return the organization's upload limit in bytes when available."""
         return await self._get_upload_limit(category, timeout=timeout)
 
+    def get_upload_limit_sync(
+        self, category: str, *, timeout: float | httpx.Timeout | None = None
+    ) -> int | None:
+        """Return the organization's upload limit in bytes when available (sync)."""
+        return asyncio.run(self.get_upload_limit(category, timeout=timeout))
+
     async def _get_upload_limit(
         self,
         category: str,

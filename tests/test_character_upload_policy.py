@@ -492,3 +492,65 @@ async def test_injected_transport_is_reserved_for_the_upload() -> None:
     result = await client.characters.create_from_bytes("character.glb", b"glTF")
     assert result.character_id == "ch1"
     assert len(transport.calls) == 1
+
+
+def test_sync_policy_lookup_forwards_timeout() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.extensions["timeout"]["read"] == 1
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "org": {"upload_limits": [{"category": "character_mesh", "max_bytes": 42}]}
+                }
+            },
+        )
+
+    client = policy_client(
+        "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
+    )
+    assert client.org.get_upload_limit_sync("character_mesh", timeout=1) == 42
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("input_kind", ["missing", "empty", "oversized"])
+async def test_invalid_image_path_preserves_the_injected_transport(
+    tmp_path: Path, input_kind: str
+) -> None:
+    class SingleUseTransport(httpx.AsyncBaseTransport):
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            assert not self.closed
+            if "multipart/form-data" in request.headers["content-type"]:
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": {
+                            "create_image_from_image": {
+                                "character_id": "ch1",
+                                "image": {"key": "preview"},
+                            }
+                        }
+                    },
+                )
+            return httpx.Response(
+                200, json={"data": {"create_character_from_image": {"character": {"id": "ch1"}}}}
+            )
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    transport = SingleUseTransport()
+    client = Uthana("synthetic", telemetry=False, trust_env=False, transport=transport)
+    source = tmp_path / "reference.png"
+    if input_kind != "missing":
+        source.write_bytes(b"" if input_kind == "empty" else b"too large")
+    with pytest.raises(FileNotFoundError if input_kind == "missing" else ValueError):
+        await client.characters.create_from_image(str(source), max_bytes=3)
+    assert not transport.closed
+
+    source.write_bytes(b"ok")
+    result = await client.characters.create_from_image(str(source), max_bytes=3)
+    assert result.character["id"] == "ch1"

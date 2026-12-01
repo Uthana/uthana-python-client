@@ -8,6 +8,7 @@ import asyncio
 import inspect
 import json
 import os
+from contextlib import AsyncExitStack
 from typing import BinaryIO, Callable, List, Optional, overload
 from urllib.parse import quote
 
@@ -312,7 +313,7 @@ class CharactersModule(_BaseModule):
         if not file:
             raise UthanaError(400, "file is required (.png, .jpg, .jpeg)")
         _validate_upload_limit(max_bytes)
-        async with self._client._upload_http_client() as http_client:
+        async with AsyncExitStack() as client_scope:
             with open(file, "rb") as source:
                 upload_content: bytes | BinaryIO = source
                 size_bytes = os.fstat(source.fileno()).st_size
@@ -322,6 +323,9 @@ class CharactersModule(_BaseModule):
                         raise ValueError("Image upload must be nonempty and fit max_bytes")
                     upload_content = content
                     size_bytes = len(content)
+                http_client = await client_scope.enter_async_context(
+                    self._client._upload_http_client()
+                )
                 await self._client.org._check_upload_size(
                     "character_image", size_bytes, http_client=http_client
                 )
