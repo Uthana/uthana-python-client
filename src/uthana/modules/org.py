@@ -14,6 +14,8 @@ from ..graphql import q
 from ..types import LedgerEntry, Org, User, UthanaError
 from ._base import _BaseModule
 
+UPLOAD_POLICY_TIMEOUT_SECONDS = 5
+
 LEDGER_HISTORY_DAYS = 7
 
 LEDGER_MAX_LIMIT = 500
@@ -121,13 +123,9 @@ class OrgModule(_BaseModule):
         self, category: str, *, timeout: float | httpx.Timeout | None = None
     ) -> int | None:
         """Return the organization's upload limit in bytes when available."""
-        try:
-            policies: object = await self._client._graphql(
-                "query { org { upload_limits } }", path="org.upload_limits", timeout=timeout
-            )
-        except (UthanaError, httpx.RequestError):
-            # Older servers and temporary lookup failures leave enforcement to the upload API.
-            return None
+        policies: object = await self._client._graphql(
+            "query { org { upload_limits } }", path="org.upload_limits", timeout=timeout
+        )
         if isinstance(policies, list):
             for policy in policies:
                 if isinstance(policy, dict) and policy.get("category") == category:
@@ -138,7 +136,28 @@ class OrgModule(_BaseModule):
     async def _check_upload_size(
         self, category: str, size_bytes: int, *, timeout: float | httpx.Timeout | None = None
     ) -> None:
-        limit = await self.get_upload_limit(category, timeout=timeout)
+        upload_timeout = timeout if timeout is not None else self._client._timeout
+        phases = (
+            upload_timeout.as_dict()
+            if isinstance(upload_timeout, httpx.Timeout)
+            else httpx.Timeout(upload_timeout).as_dict()
+        )
+        policy_timeout = httpx.Timeout(
+            **{
+                phase: min(seconds, UPLOAD_POLICY_TIMEOUT_SECONDS)
+                if seconds is not None
+                else UPLOAD_POLICY_TIMEOUT_SECONDS
+                for phase, seconds in phases.items()
+            }
+        )
+        try:
+            limit = await asyncio.wait_for(
+                self.get_upload_limit(category, timeout=policy_timeout),
+                timeout=policy_timeout.read,
+            )
+        except (UthanaError, httpx.RequestError, asyncio.TimeoutError):
+            # Older servers and temporary lookup failures leave enforcement to the upload API.
+            return
         if limit is not None and size_bytes > limit:
             raise ValueError(
                 f"Your organization can upload files up to {limit / (1024 * 1024):g} MiB "

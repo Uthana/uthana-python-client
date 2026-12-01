@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from uthana import Uthana
+from uthana import Uthana, UthanaError
 
 
 @pytest.mark.asyncio
@@ -40,8 +40,12 @@ async def test_character_policy_rejects_before_upload(operation: str, tmp_path: 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["unsupported", "timeout"])
-async def test_character_upload_can_reach_a_server_without_policy_metadata(failure: str) -> None:
+@pytest.mark.parametrize(
+    ("failure", "timeout", "lookup_timeout"), [("unsupported", 1, 1), ("timeout", 60, 5)]
+)
+async def test_character_upload_can_reach_a_server_without_policy_metadata(
+    failure: str, timeout: int, lookup_timeout: int
+) -> None:
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -58,6 +62,21 @@ async def test_character_upload_can_reach_a_server_without_policy_metadata(failu
     client = Uthana(
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
-    result = await client.characters.create_from_bytes("character.glb", b"glTF", timeout=1)
+    result = await client.characters.create_from_bytes("character.glb", b"glTF", timeout=timeout)
     assert result.character_id == "ch1"
-    assert [request.extensions["timeout"]["read"] for request in requests] == [1, 1]
+    assert [request.extensions["timeout"]["read"] for request in requests] == [
+        lookup_timeout,
+        timeout,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_public_policy_lookup_preserves_authentication_error() -> None:
+    client = Uthana(
+        "synthetic",
+        telemetry=False,
+        trust_env=False,
+        transport=httpx.MockTransport(lambda _: httpx.Response(401, text="Invalid credentials")),
+    )
+    with pytest.raises(UthanaError, match="Invalid credentials"):
+        await client.org.get_upload_limit("character_mesh")
