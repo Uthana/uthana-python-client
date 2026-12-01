@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
 from importlib.metadata import version as _pkg_version
 from typing import AsyncIterator, BinaryIO, Generator, TypeVar, cast, overload
 
@@ -220,7 +220,10 @@ class Uthana:
                 yield http_client
             except _PolicyResponseCleanupError:
                 # Discard the unsafe transport without waiting indefinitely for it.
-                with move_on_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True):
+                with (
+                    suppress(Exception),
+                    move_on_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True),
+                ):
                     await clients.aclose()
                 raise
 

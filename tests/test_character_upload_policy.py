@@ -76,15 +76,27 @@ async def test_character_upload_can_reach_a_server_without_policy_metadata(
 
 
 @pytest.mark.asyncio
-async def test_public_policy_lookup_preserves_authentication_error() -> None:
+@pytest.mark.parametrize("operation", ["lookup", "upload"])
+async def test_authentication_failure_stops_before_upload(operation: str) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert "application/json" in request.headers["content-type"]
+        return httpx.Response(401, text="Invalid credentials")
+
     client = Uthana(
         "synthetic",
         telemetry=False,
         trust_env=False,
-        transport=httpx.MockTransport(lambda _: httpx.Response(401, text="Invalid credentials")),
+        transport=httpx.MockTransport(handler),
     )
     with pytest.raises(UthanaError, match="Invalid credentials"):
-        await client.org.get_upload_limit("character_mesh")
+        if operation == "lookup":
+            await client.org.get_upload_limit("character_mesh")
+        else:
+            await client.characters.create_from_bytes("character.glb", b"glTF")
+    assert len(requests) == 1
 
 
 @pytest.mark.asyncio
@@ -203,8 +215,10 @@ def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
     assert transport.closed
 
 
+@pytest.mark.parametrize("discard", ["timeout", "error"])
 def test_sync_upload_stops_when_policy_transport_cannot_be_released(
     monkeypatch: pytest.MonkeyPatch,
+    discard: str,
 ) -> None:
     monkeypatch.setattr(client_module, "POLICY_CLEANUP_TIMEOUT_SECONDS", 0.01)
     calls = []
@@ -223,6 +237,8 @@ def test_sync_upload_stops_when_policy_transport_cannot_be_released(
             return httpx.Response(200, stream=StalledPolicyResponse())
 
         async def aclose(self) -> None:
+            if discard == "error":
+                raise OSError("Transport discard failed")
             await asyncio.Event().wait()
 
     client = Uthana("synthetic", telemetry=False, trust_env=False, transport=StalledTransport())

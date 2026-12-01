@@ -178,7 +178,11 @@ class OrgModule(_BaseModule):
             limit = await self._get_upload_limit(
                 category, timeout=policy_timeout, http_client=http_client, deadline=deadline
             )
-        except (UthanaError, httpx.RequestError, TimeoutError):
+        except UthanaError as error:
+            if error.kind == "http" and error.status_code == 401:
+                raise
+            return
+        except (httpx.RequestError, TimeoutError):
             # Older servers and temporary lookup failures leave enforcement to the upload API.
             return
         if limit is not None and size_bytes > limit:
