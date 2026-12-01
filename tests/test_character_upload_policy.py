@@ -147,6 +147,7 @@ def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
                 await asyncio.sleep(0.001)
 
         async def aclose(self) -> None:
+            await asyncio.sleep(0)
             self.closed = True
 
     class UploadTransport(httpx.AsyncBaseTransport):

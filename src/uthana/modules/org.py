@@ -9,7 +9,6 @@ import datetime
 from collections.abc import Sequence
 
 import httpx
-from anyio import fail_after
 
 from ..graphql import q
 from ..types import LedgerEntry, Org, User, UthanaError
@@ -132,12 +131,14 @@ class OrgModule(_BaseModule):
         *,
         timeout: float | httpx.Timeout | None,
         http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
     ) -> int | None:
         policies: object = await self._client._graphql(
             "query { org { upload_limits } }",
             path="org.upload_limits",
             timeout=timeout,
             http_client=http_client,
+            deadline=deadline,
         )
         if isinstance(policies, list):
             for policy in policies:
@@ -174,10 +175,9 @@ class OrgModule(_BaseModule):
             else UPLOAD_POLICY_TIMEOUT_SECONDS
         )
         try:
-            with fail_after(deadline):
-                limit = await self._get_upload_limit(
-                    category, timeout=policy_timeout, http_client=http_client
-                )
+            limit = await self._get_upload_limit(
+                category, timeout=policy_timeout, http_client=http_client, deadline=deadline
+            )
         except (UthanaError, httpx.RequestError, TimeoutError):
             # Older servers and temporary lookup failures leave enforcement to the upload API.
             return

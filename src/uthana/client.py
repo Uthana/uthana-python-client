@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from contextlib import nullcontext
+from contextlib import AsyncExitStack, nullcontext
 from importlib.metadata import version as _pkg_version
 from typing import BinaryIO, Generator, TypeVar, cast, overload
 
 import httpx
+from anyio import fail_after
 
 from .graphql import q
 from .models import models
@@ -185,18 +186,24 @@ class Uthana:
         max_bytes: int | None = None,
         mutating: bool = False,
         http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
         **kwargs,
     ) -> bytes:
         """Read a response with optional decoded-byte bounds and no automatic retries.
 
-        A fresh client per call remains safe across sequential event loops. HTTPX transport
-        failures are preserved so callers can distinguish connection failures from ambiguous
+        Use a fresh client unless a workflow supplies one for sequential requests. HTTPX
+        transport failures are preserved so callers can distinguish connection failures from ambiguous
         failures after a write. Redirects are never followed, including for authenticated URLs.
         """
         self._validate_response_limit(max_bytes)
         context = nullcontext(http_client) if http_client is not None else self._new_http_client()
-        async with context as client:
-            async with client.stream(method, url, follow_redirects=False, **kwargs) as response:
+        deadline_scope = fail_after(deadline) if deadline is not None else nullcontext()
+        async with context as client, AsyncExitStack() as responses:
+            # Let the response close outside the deadline before a shared client is reused.
+            with deadline_scope:
+                response = await responses.enter_async_context(
+                    client.stream(method, url, follow_redirects=False, **kwargs)
+                )
                 body = bytearray()
                 # Retain the known HTTP status even if an error page is enormous. Successful
                 # response limits are strict; error descriptions are bounded and may truncate.
@@ -242,6 +249,7 @@ class Uthana:
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
         http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
     ) -> dict: ...
 
     @overload
@@ -256,6 +264,7 @@ class Uthana:
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
         http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
     ) -> _T: ...
 
     async def _graphql(
@@ -269,6 +278,7 @@ class Uthana:
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
         http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
     ) -> dict | _T:
         """Execute a single GraphQL operation with optional upload and timeout.
 
@@ -296,6 +306,8 @@ class Uthana:
             kwargs["timeout"] = timeout
         if http_client is not None:
             kwargs["http_client"] = http_client
+        if deadline is not None:
+            kwargs["deadline"] = deadline
         body = await self._request_bytes(
             "POST", self.graphql_url, max_bytes=response_limit, mutating=mutating, **kwargs
         )
