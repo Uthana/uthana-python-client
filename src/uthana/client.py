@@ -276,6 +276,11 @@ class Uthana:
         policy_status: int | None = None
         observed_policy_response: httpx.Response | None = None
 
+        async def reset_policy_response(request: httpx.Request) -> None:
+            # An auth retry can reuse the same Request object.
+            nonlocal observed_policy_response
+            observed_policy_response = None
+
         async def protect_policy_response(response: httpx.Response) -> None:
             # Response hooks run before an HTTPX auth flow can consume the body.
             nonlocal observed_policy_response
@@ -309,9 +314,12 @@ class Uthana:
         try:
             async with context as client, AsyncExitStack() as responses:
                 if deadline is not None:
-                    hooks = client.event_hooks["response"]
-                    hooks.append(protect_policy_response)
-                    responses.callback(hooks.remove, protect_policy_response)
+                    request_hooks = client.event_hooks["request"]
+                    request_hooks.append(reset_policy_response)
+                    responses.callback(request_hooks.remove, reset_policy_response)
+                    response_hooks = client.event_hooks["response"]
+                    response_hooks.append(protect_policy_response)
+                    responses.callback(response_hooks.remove, protect_policy_response)
                 # Let the response close outside the deadline before a shared client is reused.
                 with deadline_scope:
                     response = await responses.enter_async_context(

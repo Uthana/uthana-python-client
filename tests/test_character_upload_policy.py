@@ -293,8 +293,9 @@ def test_sync_upload_stops_when_policy_transport_cannot_be_released(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["refresh", "retry"])
 async def test_policy_timeout_while_refreshing_auth_can_fall_back(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     monkeypatch.setattr(org, "UPLOAD_POLICY_TIMEOUT_SECONDS", 0.01)
     requests = []
@@ -305,11 +306,16 @@ async def test_policy_timeout_while_refreshing_auth_can_fall_back(
         ) -> AsyncGenerator[httpx.Request, httpx.Response]:
             response = yield request
             if response.status_code == 401:
-                await asyncio.Event().wait()
+                if stage == "refresh":
+                    await asyncio.Event().wait()
+                yield request
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if "application/json" in request.headers["content-type"]:
+            if len(requests) > 1:
+                assert request is requests[0]
+                raise httpx.ReadTimeout("Policy retry timed out", request=request)
             return httpx.Response(401, text="Refresh required")
         return httpx.Response(
             200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
@@ -323,7 +329,7 @@ async def test_policy_timeout_while_refreshing_auth_can_fall_back(
     )
     result = await client.characters.create_from_bytes("character.glb", b"glTF")
     assert result.character_id == "ch1"
-    assert len(requests) == 2
+    assert len(requests) == (3 if stage == "retry" else 2)
 
 
 @pytest.mark.asyncio
