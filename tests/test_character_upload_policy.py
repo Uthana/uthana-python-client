@@ -67,8 +67,11 @@ async def test_character_upload_can_reach_a_server_without_policy_metadata(
             if failure == "timeout":
                 raise httpx.ReadTimeout("policy lookup timed out", request=request)
             return httpx.Response(
-                200, json={"errors": [{"message": "Unknown field upload_limits"}]}
+                200,
+                json={"errors": [{"message": "Unknown field upload_limits"}]},
+                headers={"Set-Cookie": "session=old; Path=/"},
             )
+        assert "cookie" not in request.headers
         data = {"create_character": {"character": {"id": "ch1"}}}
         return httpx.Response(200, json={"data": data})
 
@@ -554,3 +557,28 @@ async def test_invalid_image_path_preserves_the_injected_transport(
     source.write_bytes(b"ok")
     result = await client.characters.create_from_image(str(source), max_bytes=3)
     assert result.character["id"] == "ch1"
+
+
+@pytest.mark.parametrize("is_unrelated_error", [True, False])
+@pytest.mark.parametrize("http_status", [200, 400])
+def test_sync_policy_lookup_allows_only_unsupported_metadata_to_fall_back(
+    is_unrelated_error: bool,
+    http_status: int,
+) -> None:
+    errors = [{"message": 'Cannot query field "upload_limits" on type "Org".'}]
+    if is_unrelated_error:
+        errors.append({"message": "Organization access denied"})
+
+    client = policy_client(
+        "synthetic",
+        telemetry=False,
+        trust_env=False,
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(http_status, json={"errors": errors})
+        ),
+    )
+    if is_unrelated_error:
+        with pytest.raises(UthanaError, match="Organization access denied"):
+            client.org.get_upload_limit_sync("character_mesh")
+    else:
+        assert client.org.get_upload_limit_sync("character_mesh") is None

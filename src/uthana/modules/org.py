@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import re
 from collections.abc import Sequence
 
 import httpx
@@ -16,6 +17,9 @@ from ..types import LedgerEntry, Org, User, UthanaError
 from ._base import _BaseModule
 
 UPLOAD_POLICY_TIMEOUT_SECONDS = 5
+MISSING_UPLOAD_POLICY_FIELD = re.compile(
+    r"^(?:cannot query field|unknown field)\s+[\x22\x27]?upload_limits\b", re.IGNORECASE
+)
 
 LEDGER_HISTORY_DAYS = 7
 
@@ -144,13 +148,30 @@ class OrgModule(_BaseModule):
         # auth can also buffer a response before the SDK's decoded byte cap applies.
         if not self._client._can_read_upload_policy:
             return None
-        policies: object = await self._client._graphql(
-            "query { org { upload_limits } }",
-            path="org.upload_limits",
-            timeout=timeout,
-            http_client=http_client,
-            deadline=deadline,
-        )
+        try:
+            policies: object = await self._client._graphql(
+                "query { org { upload_limits } }",
+                path="org.upload_limits",
+                timeout=timeout,
+                http_client=http_client,
+                deadline=deadline,
+            )
+        except UthanaError as error:
+            detail = error.response_data or {}
+            errors: object = detail.get("errors")
+            if (
+                (error.kind == "graphql" or (error.kind == "http" and error.status_code == 400))
+                and isinstance(errors, list)
+                and errors
+                and all(
+                    isinstance(entry, dict)
+                    and isinstance(message := entry.get("message"), str)
+                    and MISSING_UPLOAD_POLICY_FIELD.match(message)
+                    for entry in errors
+                )
+            ):
+                return None
+            raise
         if isinstance(policies, list):
             for policy in policies:
                 if isinstance(policy, dict) and policy.get("category") == category:

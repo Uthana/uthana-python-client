@@ -316,6 +316,9 @@ class Uthana:
 
         try:
             async with context as client, AsyncExitStack() as responses:
+                if http_client is not None:
+                    # Reuse the connection without carrying cookies across GraphQL operations.
+                    client.cookies.clear()
                 if deadline is not None:
                     request_hooks = client.event_hooks["request"]
                     request_hooks.append(reset_policy_response)
