@@ -159,7 +159,14 @@ async def test_create_character_glb_async(client: Uthana) -> None:
 
     assert output.character_id
     assert output.url
-    assert output.auto_rig_confidence is not None and output.auto_rig_confidence < 0.5
+    # Same fixture as the sync test, so this upload can match duplicate detection,
+    # which returns None ("not checked"). Only a fresh check returns a score.
+    assert output.auto_rig_confidence is None or output.auto_rig_confidence < 0.5
+
+    # A repeat upload is always a duplicate: same character, no score.
+    repeat = await client.characters.create_from_file(str(FIXTURES_DIR / "pig.glb"))
+    assert repeat.character_id == output.character_id
+    assert repeat.auto_rig_confidence is None
 
     ARTIFACTS_DIR.mkdir(exist_ok=True)
     data = await client.characters.download(output.character_id, output_format="glb")
@@ -173,7 +180,14 @@ async def test_create_character_fbx_async(client: Uthana) -> None:
 
     assert output.character_id
     assert output.url
-    assert output.auto_rig_confidence is not None and output.auto_rig_confidence > 0.5
+    # Same fixture as the sync test, so this upload can match duplicate detection,
+    # which returns None ("not checked"). Only a fresh check returns a score.
+    assert output.auto_rig_confidence is None or output.auto_rig_confidence > 0.5
+
+    # A repeat upload is always a duplicate: same character, no score.
+    repeat = await client.characters.create_from_file(str(FIXTURES_DIR / "wrestler.fbx"))
+    assert repeat.character_id == output.character_id
+    assert repeat.auto_rig_confidence is None
 
     ARTIFACTS_DIR.mkdir(exist_ok=True)
     data = await client.characters.download(output.character_id, output_format="fbx")
