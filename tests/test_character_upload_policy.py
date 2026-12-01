@@ -76,7 +76,9 @@ async def test_character_upload_can_reach_a_server_without_policy_metadata(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["lookup", "upload", "upload-stalled-body"])
+@pytest.mark.parametrize(
+    "operation", ["lookup", "upload", "upload-stalled-body", "upload-auth-stalled-body"]
+)
 async def test_authentication_failure_stops_before_upload(
     operation: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -92,12 +94,15 @@ async def test_authentication_failure_stops_before_upload(
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         assert "application/json" in request.headers["content-type"]
-        if operation == "upload-stalled-body":
+        if operation.endswith("stalled-body"):
             return httpx.Response(401, stream=StalledAuthenticationResponse())
         return httpx.Response(401, text="Invalid credentials")
 
+    class ResponseAuth(httpx.Auth):
+        requires_response_body = True
+
     client = Uthana(
-        "synthetic",
+        access_token=ResponseAuth() if operation == "upload-auth-stalled-body" else "synthetic",
         telemetry=False,
         trust_env=False,
         transport=httpx.MockTransport(handler),

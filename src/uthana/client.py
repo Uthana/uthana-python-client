@@ -10,7 +10,7 @@ from importlib.metadata import version as _pkg_version
 from typing import AsyncIterator, BinaryIO, Generator, TypeVar, cast, overload
 
 import httpx
-from anyio import fail_after, move_on_after
+from anyio import fail_after, get_cancelled_exc_class, move_on_after
 
 from .graphql import q
 from .models import models
@@ -63,10 +63,15 @@ class _DeadlineResponseStream(httpx.AsyncByteStream):
 
     def __init__(self, stream: httpx.AsyncByteStream) -> None:
         self._stream = stream
+        self.read_failed = False
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        async for part in self._stream:
-            yield part
+        try:
+            async for part in self._stream:
+                yield part
+        except (get_cancelled_exc_class(), httpx.RequestError, TimeoutError):
+            self.read_failed = True
+            raise
 
     async def aclose(self) -> None:
         try:
@@ -252,11 +257,24 @@ class Uthana:
         context = nullcontext(http_client) if http_client is not None else self._new_http_client()
         deadline_scope = fail_after(deadline) if deadline is not None else nullcontext()
         policy_status: int | None = None
+        observed_policy_response: httpx.Response | None = None
 
         async def protect_policy_response(response: httpx.Response) -> None:
             # Response hooks run before an HTTPX auth flow can consume the body.
+            nonlocal observed_policy_response
+            observed_policy_response = response
             if isinstance(response.stream, httpx.AsyncByteStream):
                 response.stream = _DeadlineResponseStream(response.stream)
+
+        def policy_denied_authentication() -> bool:
+            if policy_status == 401:
+                return True
+            # Some auth flows read the response before yielding a final result. A failed
+            # read of a 401 is different from an interrupted refresh after a complete read.
+            if observed_policy_response is None or observed_policy_response.status_code != 401:
+                return False
+            stream = observed_policy_response.stream
+            return isinstance(stream, _DeadlineResponseStream) and stream.read_failed
 
         try:
             async with context as client, AsyncExitStack() as responses:
@@ -306,10 +324,10 @@ class Uthana:
                     return data
 
         except _PolicyResponseCleanupError as error:
-            error.status_code = policy_status
+            error.status_code = 401 if policy_denied_authentication() else None
             raise
         except (TimeoutError, httpx.RequestError):
-            if policy_status == 401:
+            if policy_denied_authentication():
                 raise _unauthenticated_upload_policy_error() from None
             raise
 
