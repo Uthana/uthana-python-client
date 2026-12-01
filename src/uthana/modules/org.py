@@ -8,6 +8,8 @@ import asyncio
 import datetime
 from collections.abc import Sequence
 
+import httpx
+
 from ..graphql import q
 from ..types import LedgerEntry, Org, User, UthanaError
 from ._base import _BaseModule
@@ -121,7 +123,7 @@ class OrgModule(_BaseModule):
             policies: object = await self._client._graphql(
                 "query { org { upload_limits } }", path="org.upload_limits"
             )
-        except UthanaError:
+        except (UthanaError, httpx.RequestError):
             # Older servers and temporary lookup failures leave enforcement to the upload API.
             return None
         if isinstance(policies, list):

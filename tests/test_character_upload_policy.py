@@ -40,12 +40,15 @@ async def test_character_policy_rejects_before_upload(operation: str, tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_character_upload_can_reach_a_server_without_policy_metadata() -> None:
+@pytest.mark.parametrize("failure", ["unsupported", "timeout"])
+async def test_character_upload_can_reach_a_server_without_policy_metadata(failure: str) -> None:
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if "application/json" in request.headers["content-type"]:
+            if failure == "timeout":
+                raise httpx.ReadTimeout("policy lookup timed out", request=request)
             return httpx.Response(
                 200, json={"errors": [{"message": "Unknown field upload_limits"}]}
             )
