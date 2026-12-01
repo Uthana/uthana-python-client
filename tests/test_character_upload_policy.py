@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Generator
 
 import httpx
 import pytest
@@ -135,9 +135,11 @@ async def test_policy_preserves_split_timeouts_without_using_read_as_total_deadl
 
 
 @pytest.mark.parametrize("trickle", [True, False])
+@pytest.mark.parametrize("custom_auth", [True, False])
 def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
     monkeypatch: pytest.MonkeyPatch,
     trickle: bool,
+    custom_auth: bool,
 ) -> None:
     monkeypatch.setattr(org, "UPLOAD_POLICY_TIMEOUT_SECONDS", 0.02)
 
@@ -175,8 +177,27 @@ def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
         async def aclose(self) -> None:
             self.closed = True
 
+    class ResponseAuth(httpx.Auth):
+        requires_response_body = True
+
+        def auth_flow(
+            self, request: httpx.Request
+        ) -> Generator[httpx.Request, httpx.Response, None]:
+            yield httpx.Request(
+                request.method,
+                request.url,
+                headers=request.headers,
+                stream=request.stream,
+                extensions={"timeout": request.extensions["timeout"]},
+            )
+
     transport = UploadTransport()
-    client = Uthana("synthetic", telemetry=False, trust_env=False, transport=transport)
+    client = Uthana(
+        access_token=ResponseAuth() if custom_auth else "synthetic",
+        telemetry=False,
+        trust_env=False,
+        transport=transport,
+    )
     result = client.characters.create_from_bytes_sync("character.glb", b"glTF")
     assert result.character_id == "ch1"
     assert transport.closed

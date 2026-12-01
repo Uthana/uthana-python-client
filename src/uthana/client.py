@@ -70,6 +70,12 @@ class _DeadlineResponseStream(httpx.AsyncByteStream):
             ) from None
 
 
+async def _protect_upload_policy_response(response: httpx.Response) -> None:
+    # HTTPX invokes response hooks before an auth flow can consume the body.
+    if isinstance(response.stream, httpx.AsyncByteStream):
+        response.stream = _DeadlineResponseStream(response.stream)
+
+
 class Uthana:
     """Main client for the Uthana API. Use modules for organized access:
 
@@ -238,15 +244,21 @@ class Uthana:
         self._validate_response_limit(max_bytes)
         context = nullcontext(http_client) if http_client is not None else self._new_http_client()
         deadline_scope = fail_after(deadline) if deadline is not None else nullcontext()
+        if deadline is not None:
+            kwargs["extensions"] = {
+                **(kwargs.get("extensions") or {}),
+                "uthana_policy_deadline": True,
+            }
         async with context as client, AsyncExitStack() as responses:
+            if deadline is not None:
+                hooks = client.event_hooks["response"]
+                hooks.append(_protect_upload_policy_response)
+                responses.callback(hooks.remove, _protect_upload_policy_response)
             # Let the response close outside the deadline before a shared client is reused.
             with deadline_scope:
                 response = await responses.enter_async_context(
                     client.stream(method, url, follow_redirects=False, **kwargs)
                 )
-                # aiter_bytes() closes the response at EOF, inside the deadline scope.
-                if deadline is not None and isinstance(response.stream, httpx.AsyncByteStream):
-                    response.stream = _DeadlineResponseStream(response.stream)
                 body = bytearray()
                 # Retain the known HTTP status even if an error page is enormous. Successful
                 # response limits are strict; error descriptions are bounded and may truncate.
