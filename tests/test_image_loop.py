@@ -10,6 +10,8 @@ from uthana import Uthana
 from uthana.graphql import q
 from uthana.types import UthanaError
 
+pytestmark = pytest.mark.usefixtures("without_upload_policy")
+
 
 def client_for(handler):
     return Uthana(

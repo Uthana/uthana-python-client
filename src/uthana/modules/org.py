@@ -9,7 +9,7 @@ import datetime
 from collections.abc import Sequence
 
 from ..graphql import q
-from ..types import LedgerEntry, Org, User
+from ..types import LedgerEntry, Org, User, UthanaError
 from ._base import _BaseModule
 
 LEDGER_HISTORY_DAYS = 7
@@ -114,6 +114,30 @@ class OrgModule(_BaseModule):
     def get_org_sync(self) -> Org:
         """Get current organization information including quota (sync)."""
         return asyncio.run(self.get_org())
+
+    async def get_upload_limit(self, category: str) -> int | None:
+        """Return the organization's upload limit in bytes when available."""
+        try:
+            policies: object = await self._client._graphql(
+                "query { org { upload_limits } }", path="org.upload_limits"
+            )
+        except UthanaError:
+            # Older servers and temporary lookup failures leave enforcement to the upload API.
+            return None
+        if isinstance(policies, list):
+            for policy in policies:
+                if isinstance(policy, dict) and policy.get("category") == category:
+                    limit = policy.get("max_bytes")
+                    return limit if type(limit) is int and limit > 0 else None
+        return None
+
+    async def _check_upload_size(self, category: str, size_bytes: int) -> None:
+        limit = await self.get_upload_limit(category)
+        if limit is not None and size_bytes > limit:
+            raise ValueError(
+                f"Your organization can upload files up to {limit / (1024 * 1024):g} MiB "
+                f"for {category.replace('_', ' ')}. Choose a smaller file."
+            )
 
     async def get_usage(self) -> dict:
         """Get account quotas, subscription state, PAYG balance, and current prices."""

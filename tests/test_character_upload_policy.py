@@ -1,0 +1,60 @@
+"""Character inputs use the current organization's advertised limits."""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+from uthana import Uthana
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["mesh-file", "mesh-bytes", "image-file", "image-bytes"])
+async def test_character_policy_rejects_before_upload(operation: str, tmp_path: Path) -> None:
+    category = "character_mesh" if operation.startswith("mesh") else "character_image"
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert json.loads(request.content)["query"] == "query { org { upload_limits } }"
+        return httpx.Response(
+            200, json={"data": {"org": {"upload_limits": [{"category": category, "max_bytes": 3}]}}}
+        )
+
+    client = Uthana(
+        "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
+    )
+    source = tmp_path / ("character.glb" if category == "character_mesh" else "reference.png")
+    source.write_bytes(b"abcd")
+    with pytest.raises(ValueError, match=category.replace("_", " ")):
+        if operation == "mesh-file":
+            await client.characters.create_from_file(str(source))
+        elif operation == "mesh-bytes":
+            await client.characters.create_from_bytes(source.name, source.read_bytes())
+        elif operation == "image-file":
+            await client.characters.create_from_image(str(source))
+        else:
+            await client.characters.prepare_from_image_bytes(source.name, source.read_bytes())
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_character_upload_can_reach_a_server_without_policy_metadata() -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if "application/json" in request.headers["content-type"]:
+            return httpx.Response(
+                200, json={"errors": [{"message": "Unknown field upload_limits"}]}
+            )
+        data = {"create_character": {"character": {"id": "ch1"}}}
+        return httpx.Response(200, json={"data": data})
+
+    client = Uthana(
+        "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
+    )
+    result = await client.characters.create_from_bytes("character.glb", b"glTF")
+    assert result.character_id == "ch1"
+    assert len(requests) == 2

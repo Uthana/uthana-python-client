@@ -29,6 +29,8 @@ from ..types import (
 from ..utils import _validate_upload_limit, prepare_create_character
 from ._base import _BaseModule
 
+DEFAULT_IMAGE_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
+
 
 class CharactersModule(_BaseModule):
     """Character management: upload, list, download, previews, rename, delete, and restore."""
@@ -47,7 +49,7 @@ class CharactersModule(_BaseModule):
     ) -> CreateCharacterResult:
         """Upload a GLB or FBX and optionally auto-rig.
 
-        Streams the source without an input-size limit by default and preserves
+        Streams the source by default, checks the organization's upload limit, and preserves
         the client's configured timeout. An explicit ``max_bytes`` instead reads a
         bounded snapshot with the byte upload's 360-second phase timeout (15 seconds
         to connect). Set ``timeout`` to override either path's timeout.
@@ -62,6 +64,9 @@ class CharactersModule(_BaseModule):
             variables["name"] = name
         with open(file, "rb") as source:
             if max_bytes is None:
+                await self._client.org._check_upload_size(
+                    "character_mesh", os.fstat(source.fileno()).st_size
+                )
                 data = await self._client._graphql(
                     q.CREATE_CHARACTER,
                     variables,
@@ -145,6 +150,7 @@ class CharactersModule(_BaseModule):
             "rerig_target": rerig_target,
             "include_fingers": include_fingers,
         }
+        await self._client.org._check_upload_size("character_mesh", len(content))
         data = await self._client._graphql(
             q.CREATE_CHARACTER,
             variables,
@@ -291,7 +297,7 @@ class CharactersModule(_BaseModule):
     ) -> CreateFromGeneratedImageResult:
         """Upload a reference image (PNG/JPEG) and generate a character in one step.
 
-        Streams the source without an input-size limit by default. An explicit
+        Streams the source by default and checks the organization's upload limit. An explicit
         ``max_bytes`` reads a bounded snapshot instead.
         """
         if not file:
@@ -299,11 +305,14 @@ class CharactersModule(_BaseModule):
         _validate_upload_limit(max_bytes)
         with open(file, "rb") as source:
             upload_content: bytes | BinaryIO = source
+            size_bytes = os.fstat(source.fileno()).st_size
             if max_bytes is not None:
                 content = source.read(max_bytes + 1)
                 if not content or len(content) > max_bytes:
                     raise ValueError("Image upload must be nonempty and fit max_bytes")
                 upload_content = content
+                size_bytes = len(content)
+            await self._client.org._check_upload_size("character_image", size_bytes)
             data = await self._client._graphql(
                 q.CREATE_IMAGE_FROM_IMAGE,
                 {"file": None},
@@ -334,7 +343,7 @@ class CharactersModule(_BaseModule):
         filename: str,
         content: bytes,
         *,
-        max_bytes: int = 16 * 1024 * 1024,
+        max_bytes: int = DEFAULT_IMAGE_SNAPSHOT_MAX_BYTES,
         timeout: float | httpx.Timeout | None = None,
     ) -> CharacterPreviewResult:
         """Upload an image snapshot and prepare a reference for character generation.
@@ -355,6 +364,7 @@ class CharactersModule(_BaseModule):
             raise ValueError("Choose a PNG or JPEG filename")
         if not isinstance(content, bytes) or not content or len(content) > max_bytes:
             raise ValueError("Image snapshot must be nonempty bytes and fit max_bytes")
+        await self._client.org._check_upload_size("character_image", len(content))
         data = await self._client._graphql(
             q.CREATE_IMAGE_FROM_IMAGE,
             {"file": None},
@@ -379,7 +389,7 @@ class CharactersModule(_BaseModule):
         filename: str,
         content: bytes,
         *,
-        max_bytes: int = 16 * 1024 * 1024,
+        max_bytes: int = DEFAULT_IMAGE_SNAPSHOT_MAX_BYTES,
         timeout: float | httpx.Timeout | None = None,
     ) -> CharacterPreviewResult:
         """Prepare a selected image snapshot (sync)."""
