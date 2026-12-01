@@ -370,6 +370,13 @@ class Uthana:
                     observed_policy_response.status_code, cancellation=error
                 ) from None
             raise
+        except httpx.HTTPStatusError as error:
+            # A custom auth flow can reject the policy response before yielding it.
+            if error.response is observed_policy_response:
+                raise UthanaError(
+                    error.response.status_code, error.response.reason_phrase, kind="http"
+                ) from None
+            raise
         except (TimeoutError, httpx.RequestError) as error:
             if observed_policy_response is not None and policy_cleanup_failed():
                 raise _PolicyResponseCleanupError(observed_policy_response.status_code) from None

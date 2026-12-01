@@ -9,6 +9,7 @@ import datetime
 from collections.abc import Sequence
 
 import httpx
+from anyio.lowlevel import checkpoint
 
 from ..graphql import q
 from ..types import LedgerEntry, Org, User, UthanaError
@@ -184,10 +185,13 @@ class OrgModule(_BaseModule):
         except UthanaError as error:
             if error.kind == "http" and error.status_code == 401:
                 raise
-            return
+            limit = None
         except (httpx.RequestError, TimeoutError):
             # Older servers and temporary lookup failures leave enforcement to the upload API.
-            return
+            limit = None
+        await (
+            checkpoint()
+        )  # A shielded policy response close may have deferred caller cancellation.
         if limit is not None and size_bytes > limit:
             raise ValueError(
                 f"Your organization can upload files up to {limit / (1024 * 1024):g} MiB "

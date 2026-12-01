@@ -7,6 +7,7 @@ from typing import AsyncGenerator, AsyncIterator, Generator
 
 import httpx
 import pytest
+from anyio import CancelScope
 
 from uthana import Uthana, UthanaError
 from uthana import client as client_module
@@ -390,3 +391,66 @@ async def test_upload_policy_does_not_bypass_response_memory_limit_with_custom_a
     result = await client.characters.create_from_bytes("character.glb", b"glTF")
     assert result.character_id == "ch1"
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_shielded_policy_close_prevents_submission() -> None:
+    requests = []
+
+    class CancellingResponse(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b'{"data":{"org":{"upload_limits":[]}}}'
+
+        async def aclose(self) -> None:
+            scope.cancel()
+            await asyncio.sleep(0)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert "application/json" in request.headers["content-type"]
+        return httpx.Response(200, stream=CancellingResponse())
+
+    client = Uthana(
+        "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
+    )
+    with CancelScope() as scope:
+        await client.characters.create_from_bytes("character.glb", b"glTF")
+        pytest.fail("The cancelled policy check proceeded to upload")
+    assert scope.cancelled_caught
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_policy_http_status_errors_from_custom_auth(status: int) -> None:
+    requests = []
+
+    class StatusAuth(httpx.Auth):
+        def auth_flow(
+            self, request: httpx.Request
+        ) -> Generator[httpx.Request, httpx.Response, None]:
+            response = yield request
+            response.raise_for_status()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if "application/json" in request.headers["content-type"]:
+            return httpx.Response(status)
+        return httpx.Response(
+            200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
+        )
+
+    client = Uthana(
+        access_token=StatusAuth(),
+        telemetry=False,
+        trust_env=False,
+        transport=httpx.MockTransport(handler),
+    )
+    if status == 401:
+        with pytest.raises(UthanaError, match="Uthana API error 401"):
+            await client.characters.create_from_bytes("character.glb", b"glTF")
+        assert len(requests) == 1
+    else:
+        result = await client.characters.create_from_bytes("character.glb", b"glTF")
+        assert result.character_id == "ch1"
+        assert len(requests) == 2
