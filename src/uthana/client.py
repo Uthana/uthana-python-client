@@ -70,12 +70,6 @@ class _DeadlineResponseStream(httpx.AsyncByteStream):
             ) from None
 
 
-async def _protect_upload_policy_response(response: httpx.Response) -> None:
-    # HTTPX invokes response hooks before an auth flow can consume the body.
-    if isinstance(response.stream, httpx.AsyncByteStream):
-        response.stream = _DeadlineResponseStream(response.stream)
-
-
 class Uthana:
     """Main client for the Uthana API. Use modules for organized access:
 
@@ -247,53 +241,70 @@ class Uthana:
         self._validate_response_limit(max_bytes)
         context = nullcontext(http_client) if http_client is not None else self._new_http_client()
         deadline_scope = fail_after(deadline) if deadline is not None else nullcontext()
-        if deadline is not None:
-            kwargs["extensions"] = {
-                **(kwargs.get("extensions") or {}),
-                "uthana_policy_deadline": True,
-            }
-        async with context as client, AsyncExitStack() as responses:
+        policy_status: int | None = None
+
+        async def protect_policy_response(response: httpx.Response) -> None:
+            # Response hooks run before an HTTPX auth flow can consume the body.
+            nonlocal policy_status
+            policy_status = response.status_code
+            if isinstance(response.stream, httpx.AsyncByteStream):
+                response.stream = _DeadlineResponseStream(response.stream)
+
+        try:
             if deadline is not None:
-                hooks = client.event_hooks["response"]
-                hooks.append(_protect_upload_policy_response)
-                responses.callback(hooks.remove, _protect_upload_policy_response)
-            # Let the response close outside the deadline before a shared client is reused.
-            with deadline_scope:
-                response = await responses.enter_async_context(
-                    client.stream(method, url, follow_redirects=False, **kwargs)
-                )
-                body = bytearray()
-                # Retain the known HTTP status even if an error page is enormous. Successful
-                # response limits are strict; error descriptions are bounded and may truncate.
-                error_limit = min(max_bytes, 65536) if max_bytes is not None else 65536
-                async for part in response.aiter_bytes(chunk_size=65536):
-                    if not response.is_success:
-                        body.extend(part[: error_limit - len(body)])
-                        if len(body) >= error_limit:
-                            break
-                    else:
-                        if max_bytes is not None and len(part) > max_bytes - len(body):
-                            raise UthanaError(
-                                response.status_code,
-                                (
-                                    "Mutation response exceeded the configured byte limit; "
-                                    "the operation may have succeeded. Inspect the result "
-                                    "before resubmitting."
-                                    if mutating
-                                    else "Response exceeded the configured byte limit"
-                                ),
-                                kind="uncertain" if mutating else "response_too_large",
-                            )
-                        body.extend(part)
-                data = bytes(body)
-                if not response.is_success:
-                    raise UthanaError(
-                        response.status_code,
-                        data.decode("utf-8", errors="replace"),
-                        kind="http",
-                        response_data=self._error_response_data(data),
+                kwargs["extensions"] = {
+                    **(kwargs.get("extensions") or {}),
+                    "uthana_policy_deadline": True,
+                }
+            async with context as client, AsyncExitStack() as responses:
+                if deadline is not None:
+                    hooks = client.event_hooks["response"]
+                    hooks.append(protect_policy_response)
+                    responses.callback(hooks.remove, protect_policy_response)
+                # Let the response close outside the deadline before a shared client is reused.
+                with deadline_scope:
+                    response = await responses.enter_async_context(
+                        client.stream(method, url, follow_redirects=False, **kwargs)
                     )
-                return data
+                    body = bytearray()
+                    # Retain the known HTTP status even if an error page is enormous. Successful
+                    # response limits are strict; error descriptions are bounded and may truncate.
+                    error_limit = min(max_bytes, 65536) if max_bytes is not None else 65536
+                    async for part in response.aiter_bytes(chunk_size=65536):
+                        if not response.is_success:
+                            body.extend(part[: error_limit - len(body)])
+                            if len(body) >= error_limit:
+                                break
+                        else:
+                            if max_bytes is not None and len(part) > max_bytes - len(body):
+                                raise UthanaError(
+                                    response.status_code,
+                                    (
+                                        "Mutation response exceeded the configured byte limit; "
+                                        "the operation may have succeeded. Inspect the result "
+                                        "before resubmitting."
+                                        if mutating
+                                        else "Response exceeded the configured byte limit"
+                                    ),
+                                    kind="uncertain" if mutating else "response_too_large",
+                                )
+                            body.extend(part)
+                    data = bytes(body)
+                    if not response.is_success:
+                        raise UthanaError(
+                            response.status_code,
+                            data.decode("utf-8", errors="replace"),
+                            kind="http",
+                            response_data=self._error_response_data(data),
+                        )
+                    return data
+
+        except (TimeoutError, httpx.RequestError):
+            if policy_status == 401:
+                raise UthanaError(
+                    401, "Upload policy request was not authenticated.", kind="http"
+                ) from None
+            raise
 
     @overload
     async def _graphql(

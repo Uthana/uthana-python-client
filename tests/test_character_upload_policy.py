@@ -76,13 +76,24 @@ async def test_character_upload_can_reach_a_server_without_policy_metadata(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["lookup", "upload"])
-async def test_authentication_failure_stops_before_upload(operation: str) -> None:
+@pytest.mark.parametrize("operation", ["lookup", "upload", "upload-stalled-body"])
+async def test_authentication_failure_stops_before_upload(
+    operation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(org, "UPLOAD_POLICY_TIMEOUT_SECONDS", 0.01)
+
+    class StalledAuthenticationResponse(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b" "
+            await asyncio.Event().wait()
+
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         assert "application/json" in request.headers["content-type"]
+        if operation == "upload-stalled-body":
+            return httpx.Response(401, stream=StalledAuthenticationResponse())
         return httpx.Response(401, text="Invalid credentials")
 
     client = Uthana(
@@ -91,7 +102,7 @@ async def test_authentication_failure_stops_before_upload(operation: str) -> Non
         trust_env=False,
         transport=httpx.MockTransport(handler),
     )
-    with pytest.raises(UthanaError, match="Invalid credentials"):
+    with pytest.raises(UthanaError, match="Uthana API error 401"):
         if operation == "lookup":
             await client.org.get_upload_limit("character_mesh")
         else:
