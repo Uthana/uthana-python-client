@@ -7,10 +7,10 @@ import re
 import uuid
 from contextlib import AsyncExitStack, nullcontext
 from importlib.metadata import version as _pkg_version
-from typing import BinaryIO, Generator, TypeVar, cast, overload
+from typing import AsyncIterator, BinaryIO, Generator, TypeVar, cast, overload
 
 import httpx
-from anyio import fail_after
+from anyio import CancelScope, fail_after
 
 from .graphql import q
 from .models import models
@@ -40,6 +40,21 @@ class _BearerAuth(httpx.Auth):
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
         request.headers["Authorization"] = f"Bearer {self._token}"
         yield request
+
+
+class _DeadlineResponseStream(httpx.AsyncByteStream):
+    """Allow HTTPX to release the response even after the read deadline."""
+
+    def __init__(self, stream: httpx.AsyncByteStream) -> None:
+        self._stream = stream
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for part in self._stream:
+            yield part
+
+    async def aclose(self) -> None:
+        with CancelScope(shield=True):
+            await self._stream.aclose()
 
 
 class Uthana:
@@ -204,6 +219,9 @@ class Uthana:
                 response = await responses.enter_async_context(
                     client.stream(method, url, follow_redirects=False, **kwargs)
                 )
+                # aiter_bytes() closes the response at EOF, inside the deadline scope.
+                if deadline is not None and isinstance(response.stream, httpx.AsyncByteStream):
+                    response.stream = _DeadlineResponseStream(response.stream)
                 body = bytearray()
                 # Retain the known HTTP status even if an error page is enormous. Successful
                 # response limits are strict; error descriptions are bounded and may truncate.

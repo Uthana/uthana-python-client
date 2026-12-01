@@ -132,28 +132,33 @@ async def test_policy_preserves_split_timeouts_without_using_read_as_total_deadl
         )
 
 
+@pytest.mark.parametrize("trickle", [True, False])
 def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
     monkeypatch: pytest.MonkeyPatch,
+    trickle: bool,
 ) -> None:
     monkeypatch.setattr(org, "UPLOAD_POLICY_TIMEOUT_SECONDS", 0.02)
 
-    class TrickleResponse(httpx.AsyncByteStream):
+    class PolicyResponse(httpx.AsyncByteStream):
         def __init__(self) -> None:
             self.closed = False
 
         async def __aiter__(self) -> AsyncIterator[bytes]:
+            if not trickle:
+                yield b'{"data":{"org":{"upload_limits":[]}}}'
+                return
             while True:
                 yield b" "
                 await asyncio.sleep(0.001)
 
         async def aclose(self) -> None:
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.05)
             self.closed = True
 
     class UploadTransport(httpx.AsyncBaseTransport):
         def __init__(self) -> None:
             self.closed = False
-            self.stream = TrickleResponse()
+            self.stream = PolicyResponse()
 
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
             assert not self.closed
