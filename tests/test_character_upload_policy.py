@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import AsyncGenerator, AsyncIterator, Generator
+from typing import Any, AsyncGenerator, AsyncIterator, Generator
 
 import httpx
 import pytest
@@ -13,6 +13,13 @@ from uthana import Uthana, UthanaError
 from uthana import client as client_module
 from uthana.modules import org
 from uthana.types import Error
+
+
+def policy_client(*args: Any, transport: httpx.AsyncBaseTransport, **kwargs: Any) -> Uthana:
+    client = Uthana(*args, **kwargs)
+    # Provide the SDK-owned transport's offline stand-in after capability selection.
+    client._transport = transport
+    return client
 
 
 @pytest.mark.asyncio
@@ -28,7 +35,7 @@ async def test_character_policy_rejects_before_upload(operation: str, tmp_path: 
             200, json={"data": {"org": {"upload_limits": [{"category": category, "max_bytes": 3}]}}}
         )
 
-    client = Uthana(
+    client = policy_client(
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
     source = tmp_path / ("character.glb" if category == "character_mesh" else "reference.png")
@@ -65,7 +72,7 @@ async def test_character_upload_can_reach_a_server_without_policy_metadata(
         data = {"create_character": {"character": {"id": "ch1"}}}
         return httpx.Response(200, json={"data": data})
 
-    client = Uthana(
+    client = policy_client(
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
     result = await client.characters.create_from_bytes("character.glb", b"glTF", timeout=timeout)
@@ -116,7 +123,7 @@ async def test_authentication_failure_stops_before_upload(
     class ResponseAuth(httpx.Auth):
         requires_response_body = True
 
-    client = Uthana(
+    client = policy_client(
         access_token=ResponseAuth() if operation.startswith("upload-auth-") else "synthetic",
         telemetry=False,
         trust_env=False,
@@ -141,7 +148,7 @@ async def test_cancelling_as_policy_lookup_completes_does_not_submit_upload() ->
         await asyncio.sleep(0)
         return httpx.Response(200, json={"data": {"org": {"upload_limits": []}}})
 
-    client = Uthana(
+    client = policy_client(
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
     upload = asyncio.create_task(client.characters.create_from_bytes("character.glb", b"glTF"))
@@ -168,7 +175,7 @@ async def test_policy_preserves_split_timeouts_without_using_read_as_total_deadl
             },
         )
 
-    client = Uthana(
+    client = policy_client(
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
     with pytest.raises(ValueError, match="character mesh"):
@@ -235,7 +242,7 @@ def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
             )
 
     transport = UploadTransport()
-    client = Uthana(
+    client = policy_client(
         access_token=ResponseAuth() if custom_auth else "synthetic",
         telemetry=False,
         trust_env=False,
@@ -279,7 +286,7 @@ def test_sync_upload_stops_when_policy_transport_cannot_be_released(
     class ResponseAuth(httpx.Auth):
         requires_response_body = True
 
-    client = Uthana(
+    client = policy_client(
         access_token=ResponseAuth() if custom_auth else "synthetic",
         telemetry=False,
         trust_env=False,
@@ -322,7 +329,7 @@ async def test_policy_timeout_while_refreshing_auth_can_fall_back(
             200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
         )
 
-    client = Uthana(
+    client = policy_client(
         access_token=RefreshAuth(),
         telemetry=False,
         trust_env=False,
@@ -354,7 +361,7 @@ async def test_cancelling_upload_keeps_cancellation_when_policy_close_stalls(
         requests.append(request)
         return httpx.Response(200, stream=StalledPolicyResponse())
 
-    client = Uthana(
+    client = policy_client(
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
     upload = asyncio.create_task(client.characters.create_from_bytes("character.glb", b"glTF"))
@@ -380,7 +387,7 @@ async def test_upload_policy_does_not_bypass_response_memory_limit_with_custom_a
             200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
         )
 
-    client = Uthana(
+    client = policy_client(
         access_token=ResponseAuth(),
         telemetry=False,
         trust_env=False,
@@ -410,7 +417,7 @@ async def test_cancellation_during_shielded_policy_close_prevents_submission() -
         assert "application/json" in request.headers["content-type"]
         return httpx.Response(200, stream=CancellingResponse())
 
-    client = Uthana(
+    client = policy_client(
         "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
     )
     with CancelScope() as scope:
@@ -440,7 +447,7 @@ async def test_policy_http_status_errors_from_custom_auth(status: int) -> None:
             200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
         )
 
-    client = Uthana(
+    client = policy_client(
         access_token=StatusAuth(),
         telemetry=False,
         trust_env=False,
@@ -454,3 +461,34 @@ async def test_policy_http_status_errors_from_custom_auth(status: int) -> None:
         result = await client.characters.create_from_bytes("character.glb", b"glTF")
         assert result.character_id == "ch1"
         assert len(requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_injected_transport_is_reserved_for_the_upload() -> None:
+    class SingleUseTransport(httpx.AsyncBaseTransport):
+        def __init__(self) -> None:
+            self.closed = False
+            self.calls: list[httpx.Request] = []
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            assert not self.closed
+            self.calls.append(request)
+            assert "multipart/form-data" in request.headers["content-type"]
+            return httpx.Response(
+                200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
+            )
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    transport = SingleUseTransport()
+    client = Uthana("synthetic", telemetry=False, trust_env=False, transport=transport)
+    assert await client.org.get_upload_limit("character_mesh") is None
+    with pytest.raises(ValueError, match="max_bytes"):
+        await client.characters.create_from_bytes("character.glb", b"glTF", max_bytes=3)
+    assert not transport.calls
+    assert not transport.closed
+
+    result = await client.characters.create_from_bytes("character.glb", b"glTF")
+    assert result.character_id == "ch1"
+    assert len(transport.calls) == 1

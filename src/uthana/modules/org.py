@@ -134,7 +134,8 @@ class OrgModule(_BaseModule):
         http_client: httpx.AsyncClient | None = None,
         deadline: float | None = None,
     ) -> int | None:
-        # Custom HTTPX auth can buffer a response before the SDK's decoded byte cap applies.
+        # A policy rejection must not close a caller-supplied transport. Custom HTTPX
+        # auth can also buffer a response before the SDK's decoded byte cap applies.
         if not self._client._can_read_upload_policy:
             return None
         policies: object = await self._client._graphql(

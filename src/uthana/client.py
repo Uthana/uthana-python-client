@@ -164,8 +164,8 @@ class Uthana:
         self._validate_response_limit(max_response_bytes)
         self._validate_response_limit(max_mutation_response_bytes)
         self._max_response_bytes = max_response_bytes
-        self._can_read_upload_policy = max_response_bytes is None or not isinstance(
-            access_token, httpx.Auth
+        self._can_read_upload_policy = transport is None and (
+            max_response_bytes is None or not isinstance(access_token, httpx.Auth)
         )
         self._max_mutation_response_bytes = max_mutation_response_bytes
         self.session = httpx.Client(
