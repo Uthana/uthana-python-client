@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import AsyncIterator, Generator
+from typing import AsyncGenerator, AsyncIterator, Generator
 
 import httpx
 import pytest
@@ -227,9 +227,11 @@ def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
 
 
 @pytest.mark.parametrize("discard", ["timeout", "error"])
+@pytest.mark.parametrize("status", [200, 401])
 def test_sync_upload_stops_when_policy_transport_cannot_be_released(
     monkeypatch: pytest.MonkeyPatch,
     discard: str,
+    status: int,
 ) -> None:
     monkeypatch.setattr(client_module, "POLICY_CLEANUP_TIMEOUT_SECONDS", 0.01)
     calls = []
@@ -245,7 +247,7 @@ def test_sync_upload_stops_when_policy_transport_cannot_be_released(
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
             calls.append(request)
             assert "application/json" in request.headers["content-type"]
-            return httpx.Response(200, stream=StalledPolicyResponse())
+            return httpx.Response(status, stream=StalledPolicyResponse())
 
         async def aclose(self) -> None:
             if discard == "error":
@@ -253,6 +255,43 @@ def test_sync_upload_stops_when_policy_transport_cannot_be_released(
             await asyncio.Event().wait()
 
     client = Uthana("synthetic", telemetry=False, trust_env=False, transport=StalledTransport())
-    with pytest.raises(Error, match="No upload was submitted"):
+    with pytest.raises(Error, match="No upload was submitted") as failure:
         client.characters.create_from_bytes_sync("character.glb", b"glTF")
+    if status == 401:
+        assert isinstance(failure.value, UthanaError)
+        assert failure.value.status_code == 401
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_policy_timeout_while_refreshing_auth_can_fall_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(org, "UPLOAD_POLICY_TIMEOUT_SECONDS", 0.01)
+    requests = []
+
+    class RefreshAuth(httpx.Auth):
+        async def async_auth_flow(
+            self, request: httpx.Request
+        ) -> AsyncGenerator[httpx.Request, httpx.Response]:
+            response = yield request
+            if response.status_code == 401:
+                await asyncio.Event().wait()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if "application/json" in request.headers["content-type"]:
+            return httpx.Response(401, text="Refresh required")
+        return httpx.Response(
+            200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
+        )
+
+    client = Uthana(
+        access_token=RefreshAuth(),
+        telemetry=False,
+        trust_env=False,
+        transport=httpx.MockTransport(handler),
+    )
+    result = await client.characters.create_from_bytes("character.glb", b"glTF")
+    assert result.character_id == "ch1"
+    assert len(requests) == 2

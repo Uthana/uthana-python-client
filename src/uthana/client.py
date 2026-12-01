@@ -49,6 +49,14 @@ POLICY_CLEANUP_TIMEOUT_SECONDS = 1
 class _PolicyResponseCleanupError(Error):
     """The policy connection could not be released safely."""
 
+    status_code: int | None = None
+
+
+def _unauthenticated_upload_policy_error() -> UthanaError:
+    return UthanaError(
+        401, "Upload policy request was not authenticated. No upload was submitted.", kind="http"
+    )
+
 
 class _DeadlineResponseStream(httpx.AsyncByteStream):
     """Allow HTTPX to release the response even after the read deadline."""
@@ -212,13 +220,15 @@ class Uthana:
             http_client = await clients.enter_async_context(self._new_http_client())
             try:
                 yield http_client
-            except _PolicyResponseCleanupError:
+            except _PolicyResponseCleanupError as error:
                 # Discard the unsafe transport without waiting indefinitely for it.
                 with (
                     suppress(Exception),
                     move_on_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True),
                 ):
                     await clients.aclose()
+                if error.status_code == 401:
+                    raise _unauthenticated_upload_policy_error() from None
                 raise
 
     async def _request_bytes(
@@ -245,17 +255,10 @@ class Uthana:
 
         async def protect_policy_response(response: httpx.Response) -> None:
             # Response hooks run before an HTTPX auth flow can consume the body.
-            nonlocal policy_status
-            policy_status = response.status_code
             if isinstance(response.stream, httpx.AsyncByteStream):
                 response.stream = _DeadlineResponseStream(response.stream)
 
         try:
-            if deadline is not None:
-                kwargs["extensions"] = {
-                    **(kwargs.get("extensions") or {}),
-                    "uthana_policy_deadline": True,
-                }
             async with context as client, AsyncExitStack() as responses:
                 if deadline is not None:
                     hooks = client.event_hooks["response"]
@@ -266,6 +269,9 @@ class Uthana:
                     response = await responses.enter_async_context(
                         client.stream(method, url, follow_redirects=False, **kwargs)
                     )
+                    if deadline is not None:
+                        # Only this response has finished the HTTPX authorization flow.
+                        policy_status = response.status_code
                     body = bytearray()
                     # Retain the known HTTP status even if an error page is enormous. Successful
                     # response limits are strict; error descriptions are bounded and may truncate.
@@ -299,11 +305,12 @@ class Uthana:
                         )
                     return data
 
+        except _PolicyResponseCleanupError as error:
+            error.status_code = policy_status
+            raise
         except (TimeoutError, httpx.RequestError):
             if policy_status == 401:
-                raise UthanaError(
-                    401, "Upload policy request was not authenticated.", kind="http"
-                ) from None
+                raise _unauthenticated_upload_policy_error() from None
             raise
 
     @overload
