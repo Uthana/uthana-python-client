@@ -266,7 +266,7 @@ class Uthana:
             if isinstance(response.stream, httpx.AsyncByteStream):
                 response.stream = _DeadlineResponseStream(response.stream)
 
-        def policy_denied_authentication() -> bool:
+        def policy_denied_authentication(failure: Exception) -> bool:
             if policy_status == 401:
                 return True
             # Some auth flows read the response before yielding a final result. A failed
@@ -274,7 +274,12 @@ class Uthana:
             if observed_policy_response is None or observed_policy_response.status_code != 401:
                 return False
             stream = observed_policy_response.stream
-            return isinstance(stream, _DeadlineResponseStream) and stream.read_failed
+            if isinstance(stream, _DeadlineResponseStream) and stream.read_failed:
+                return True
+            if isinstance(failure, httpx.RequestError):
+                with suppress(RuntimeError):  # HTTPX may raise before attaching a request.
+                    return failure.request is observed_policy_response.request
+            return False
 
         try:
             async with context as client, AsyncExitStack() as responses:
@@ -324,10 +329,10 @@ class Uthana:
                     return data
 
         except _PolicyResponseCleanupError as error:
-            error.status_code = 401 if policy_denied_authentication() else None
+            error.status_code = 401 if policy_denied_authentication(error) else None
             raise
-        except (TimeoutError, httpx.RequestError):
-            if policy_denied_authentication():
+        except (TimeoutError, httpx.RequestError) as error:
+            if policy_denied_authentication(error):
                 raise _unauthenticated_upload_policy_error() from None
             raise
 

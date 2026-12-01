@@ -77,17 +77,27 @@ async def test_character_upload_can_reach_a_server_without_policy_metadata(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "operation", ["lookup", "upload", "upload-stalled-body", "upload-auth-stalled-body"]
+    "operation",
+    [
+        "lookup",
+        "upload",
+        "upload-stalled-body",
+        "upload-auth-stalled-body",
+        "upload-auth-invalid-encoding",
+    ],
 )
 async def test_authentication_failure_stops_before_upload(
     operation: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(org, "UPLOAD_POLICY_TIMEOUT_SECONDS", 0.01)
 
-    class StalledAuthenticationResponse(httpx.AsyncByteStream):
+    class AuthenticationResponse(httpx.AsyncByteStream):
         async def __aiter__(self) -> AsyncIterator[bytes]:
-            yield b" "
-            await asyncio.Event().wait()
+            if operation == "upload-auth-invalid-encoding":
+                yield b"not a gzip stream"
+            else:
+                yield b" "
+                await asyncio.Event().wait()
 
     requests = []
 
@@ -95,14 +105,18 @@ async def test_authentication_failure_stops_before_upload(
         requests.append(request)
         assert "application/json" in request.headers["content-type"]
         if operation.endswith("stalled-body"):
-            return httpx.Response(401, stream=StalledAuthenticationResponse())
+            return httpx.Response(401, stream=AuthenticationResponse())
+        if operation == "upload-auth-invalid-encoding":
+            return httpx.Response(
+                401, headers={"Content-Encoding": "gzip"}, stream=AuthenticationResponse()
+            )
         return httpx.Response(401, text="Invalid credentials")
 
     class ResponseAuth(httpx.Auth):
         requires_response_body = True
 
     client = Uthana(
-        access_token=ResponseAuth() if operation == "upload-auth-stalled-body" else "synthetic",
+        access_token=ResponseAuth() if operation.startswith("upload-auth-") else "synthetic",
         telemetry=False,
         trust_env=False,
         transport=httpx.MockTransport(handler),
