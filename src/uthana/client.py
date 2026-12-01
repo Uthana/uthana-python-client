@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from contextlib import AsyncExitStack, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from importlib.metadata import version as _pkg_version
 from typing import AsyncIterator, BinaryIO, Generator, TypeVar, cast, overload
 
 import httpx
-from anyio import CancelScope, fail_after
+from anyio import fail_after, move_on_after
 
 from .graphql import q
 from .models import models
@@ -25,6 +25,7 @@ from .modules import (
 from .types import (
     DEFAULT_TIMEOUT,
     CreateCharacterResult,
+    Error,
     ModelType,
     OutputFormat,
     UthanaError,
@@ -42,6 +43,13 @@ class _BearerAuth(httpx.Auth):
         yield request
 
 
+POLICY_CLEANUP_TIMEOUT_SECONDS = 1
+
+
+class _PolicyResponseCleanupError(Error):
+    """The policy connection could not be released safely."""
+
+
 class _DeadlineResponseStream(httpx.AsyncByteStream):
     """Allow HTTPX to release the response even after the read deadline."""
 
@@ -53,8 +61,13 @@ class _DeadlineResponseStream(httpx.AsyncByteStream):
             yield part
 
     async def aclose(self) -> None:
-        with CancelScope(shield=True):
-            await self._stream.aclose()
+        try:
+            with fail_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True):
+                await self._stream.aclose()
+        except Exception:
+            raise _PolicyResponseCleanupError(
+                "Could not release the upload policy response. No upload was submitted."
+            ) from None
 
 
 class Uthana:
@@ -192,6 +205,18 @@ class Uthana:
             trust_env=self._trust_env,
             follow_redirects=False,
         )
+
+    @asynccontextmanager
+    async def _upload_http_client(self) -> AsyncIterator[httpx.AsyncClient]:
+        async with AsyncExitStack() as clients:
+            http_client = await clients.enter_async_context(self._new_http_client())
+            try:
+                yield http_client
+            except _PolicyResponseCleanupError:
+                # Discard the unsafe transport without waiting indefinitely for it.
+                with move_on_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True):
+                    await clients.aclose()
+                raise
 
     async def _request_bytes(
         self,

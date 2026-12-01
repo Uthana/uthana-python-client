@@ -64,7 +64,7 @@ class CharactersModule(_BaseModule):
             variables["name"] = name
         with open(file, "rb") as source:
             if max_bytes is None:
-                async with self._client._new_http_client() as http_client:
+                async with self._client._upload_http_client() as http_client:
                     await self._client.org._check_upload_size(
                         "character_mesh",
                         os.fstat(source.fileno()).st_size,
@@ -155,7 +155,7 @@ class CharactersModule(_BaseModule):
             "rerig_target": rerig_target,
             "include_fingers": include_fingers,
         }
-        async with self._client._new_http_client() as http_client:
+        async with self._client._upload_http_client() as http_client:
             await self._client.org._check_upload_size(
                 "character_mesh", len(content), timeout=timeout, http_client=http_client
             )
@@ -312,7 +312,7 @@ class CharactersModule(_BaseModule):
         if not file:
             raise UthanaError(400, "file is required (.png, .jpg, .jpeg)")
         _validate_upload_limit(max_bytes)
-        async with self._client._new_http_client() as http_client:
+        async with self._client._upload_http_client() as http_client:
             with open(file, "rb") as source:
                 upload_content: bytes | BinaryIO = source
                 size_bytes = os.fstat(source.fileno()).st_size
@@ -379,7 +379,7 @@ class CharactersModule(_BaseModule):
             raise ValueError("Choose a PNG or JPEG filename")
         if not isinstance(content, bytes) or not content or len(content) > max_bytes:
             raise ValueError("Image snapshot must be nonempty bytes and fit max_bytes")
-        async with self._client._new_http_client() as http_client:
+        async with self._client._upload_http_client() as http_client:
             await self._client.org._check_upload_size(
                 "character_image", len(content), timeout=timeout, http_client=http_client
             )

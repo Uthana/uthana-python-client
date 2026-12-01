@@ -9,7 +9,9 @@ import httpx
 import pytest
 
 from uthana import Uthana, UthanaError
+from uthana import client as client_module
 from uthana.modules import org
+from uthana.types import Error
 
 
 @pytest.mark.asyncio
@@ -178,3 +180,31 @@ def test_sync_upload_survives_policy_deadline_without_closing_shared_transport(
     result = client.characters.create_from_bytes_sync("character.glb", b"glTF")
     assert result.character_id == "ch1"
     assert transport.closed
+
+
+def test_sync_upload_stops_when_policy_transport_cannot_be_released(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(client_module, "POLICY_CLEANUP_TIMEOUT_SECONDS", 0.01)
+    calls = []
+
+    class StalledPolicyResponse(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b'{"data":{"org":{"upload_limits":[]}}}'
+
+        async def aclose(self) -> None:
+            await asyncio.Event().wait()
+
+    class StalledTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            assert "application/json" in request.headers["content-type"]
+            return httpx.Response(200, stream=StalledPolicyResponse())
+
+        async def aclose(self) -> None:
+            await asyncio.Event().wait()
+
+    client = Uthana("synthetic", telemetry=False, trust_env=False, transport=StalledTransport())
+    with pytest.raises(Error, match="No upload was submitted"):
+        client.characters.create_from_bytes_sync("character.glb", b"glTF")
+    assert len(calls) == 1
