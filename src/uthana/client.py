@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import uuid
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
 from importlib.metadata import version as _pkg_version
@@ -49,8 +50,9 @@ POLICY_CLEANUP_TIMEOUT_SECONDS = 1
 class _PolicyResponseCleanupError(Error):
     """The policy connection could not be released safely."""
 
-    def __init__(self, status_code: int) -> None:
+    def __init__(self, status_code: int, *, cancellation: BaseException | None = None) -> None:
         self.status_code = status_code
+        self.cancellation = cancellation
         super().__init__("Could not release the upload policy response. No upload was submitted.")
 
 
@@ -67,6 +69,7 @@ class _DeadlineResponseStream(httpx.AsyncByteStream):
         self._stream = stream
         self._status_code = status_code
         self.read_failed = False
+        self.cleanup_failed = False
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         try:
@@ -77,11 +80,18 @@ class _DeadlineResponseStream(httpx.AsyncByteStream):
             raise
 
     async def aclose(self) -> None:
+        is_cancellation_pending = isinstance(sys.exc_info()[1], get_cancelled_exc_class())
         try:
             with fail_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True):
                 await self._stream.aclose()
+        except get_cancelled_exc_class():
+            self.cleanup_failed = True
+            raise
         except Exception:
-            raise _PolicyResponseCleanupError(self._status_code) from None
+            self.cleanup_failed = True
+            if not is_cancellation_pending:
+                raise _PolicyResponseCleanupError(self._status_code) from None
+            # Preserve the cancellation already unwinding HTTPX's response context.
 
 
 class Uthana:
@@ -233,6 +243,8 @@ class Uthana:
                     move_on_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True),
                 ):
                     await clients.aclose()
+                if error.cancellation is not None:
+                    raise error.cancellation from None
                 if error.status_code == 401:
                     raise UthanaError(
                         401,
@@ -272,6 +284,12 @@ class Uthana:
                 response.stream = _DeadlineResponseStream(
                     response.stream, status_code=response.status_code
                 )
+
+        def policy_cleanup_failed() -> bool:
+            if observed_policy_response is None:
+                return False
+            stream = observed_policy_response.stream
+            return isinstance(stream, _DeadlineResponseStream) and stream.cleanup_failed
 
         def policy_denied_authentication(failure: Exception) -> bool:
             if policy_status == 401:
@@ -335,7 +353,15 @@ class Uthana:
                         )
                     return data
 
+        except get_cancelled_exc_class() as error:
+            if observed_policy_response is not None and policy_cleanup_failed():
+                raise _PolicyResponseCleanupError(
+                    observed_policy_response.status_code, cancellation=error
+                ) from None
+            raise
         except (TimeoutError, httpx.RequestError) as error:
+            if observed_policy_response is not None and policy_cleanup_failed():
+                raise _PolicyResponseCleanupError(observed_policy_response.status_code) from None
             if policy_denied_authentication(error):
                 raise _unauthenticated_upload_policy_error() from None
             raise

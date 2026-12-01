@@ -324,3 +324,36 @@ async def test_policy_timeout_while_refreshing_auth_can_fall_back(
     result = await client.characters.create_from_bytes("character.glb", b"glTF")
     assert result.character_id == "ch1"
     assert len(requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_cancelling_upload_keeps_cancellation_when_policy_close_stalls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(client_module, "POLICY_CLEANUP_TIMEOUT_SECONDS", 0.01)
+    reading_policy = asyncio.Event()
+    requests = []
+
+    class StalledPolicyResponse(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            reading_policy.set()
+            yield b" "
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            await asyncio.Event().wait()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, stream=StalledPolicyResponse())
+
+    client = Uthana(
+        "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
+    )
+    upload = asyncio.create_task(client.characters.create_from_bytes("character.glb", b"glTF"))
+    await asyncio.wait_for(reading_policy.wait(), timeout=1)
+    upload.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(upload, timeout=1)
+    assert upload.cancelled()
+    assert len(requests) == 1
