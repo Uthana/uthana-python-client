@@ -582,3 +582,44 @@ def test_sync_policy_lookup_allows_only_unsupported_metadata_to_fall_back(
             client.org.get_upload_limit_sync("character_mesh")
     else:
         assert client.org.get_upload_limit_sync("character_mesh") is None
+
+
+@pytest.mark.asyncio
+async def test_standalone_policy_lookup_preserves_custom_auth_status() -> None:
+    class StatusAuth(httpx.Auth):
+        def auth_flow(
+            self, request: httpx.Request
+        ) -> Generator[httpx.Request, httpx.Response, None]:
+            response = yield request
+            response.raise_for_status()
+
+    client = policy_client(
+        access_token=StatusAuth(),
+        telemetry=False,
+        trust_env=False,
+        transport=httpx.MockTransport(lambda _: httpx.Response(401)),
+    )
+    with pytest.raises(UthanaError, match="Uthana API error 401") as failure:
+        await client.org.get_upload_limit("character_mesh")
+    assert failure.value.status_code == 401
+    assert failure.value.kind == "http"
+
+
+def test_sync_standalone_policy_lookup_preserves_custom_auth_status() -> None:
+    class StatusAuth(httpx.Auth):
+        def auth_flow(
+            self, request: httpx.Request
+        ) -> Generator[httpx.Request, httpx.Response, None]:
+            response = yield request
+            response.raise_for_status()
+
+    client = policy_client(
+        access_token=StatusAuth(),
+        telemetry=False,
+        trust_env=False,
+        transport=httpx.MockTransport(lambda _: httpx.Response(401)),
+    )
+    with pytest.raises(UthanaError, match="Uthana API error 401") as failure:
+        client.org.get_upload_limit_sync("character_mesh")
+    assert failure.value.status_code == 401
+    assert failure.value.kind == "http"

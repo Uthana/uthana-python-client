@@ -128,7 +128,13 @@ class OrgModule(_BaseModule):
         self, category: str, *, timeout: float | httpx.Timeout | None = None
     ) -> int | None:
         """Return the organization's upload limit in bytes when available."""
-        return await self._get_upload_limit(category, timeout=timeout)
+        if not self._client._can_read_upload_policy:
+            return None
+        policy_timeout, deadline = self._upload_policy_timeouts(timeout)
+        async with self._client._upload_http_client() as http_client:
+            return await self._get_upload_limit(
+                category, timeout=policy_timeout, http_client=http_client, deadline=deadline
+            )
 
     def get_upload_limit_sync(
         self, category: str, *, timeout: float | httpx.Timeout | None = None
@@ -144,10 +150,6 @@ class OrgModule(_BaseModule):
         http_client: httpx.AsyncClient | None = None,
         deadline: float | None = None,
     ) -> int | None:
-        # A policy rejection must not close a caller-supplied transport. Custom HTTPX
-        # auth can also buffer a response before the SDK's decoded byte cap applies.
-        if not self._client._can_read_upload_policy:
-            return None
         try:
             policies: object = await self._client._graphql(
                 "query { org { upload_limits } }",
@@ -179,14 +181,9 @@ class OrgModule(_BaseModule):
                     return limit if type(limit) is int and limit > 0 else None
         return None
 
-    async def _check_upload_size(
-        self,
-        category: str,
-        size_bytes: int,
-        *,
-        timeout: float | httpx.Timeout | None = None,
-        http_client: httpx.AsyncClient,
-    ) -> None:
+    def _upload_policy_timeouts(
+        self, timeout: float | httpx.Timeout | None
+    ) -> tuple[httpx.Timeout, float]:
         upload_timeout = timeout if timeout is not None else self._client._timeout
         phases = (
             upload_timeout.as_dict()
@@ -206,6 +203,22 @@ class OrgModule(_BaseModule):
             if isinstance(upload_timeout, (int, float))
             else UPLOAD_POLICY_TIMEOUT_SECONDS
         )
+        return policy_timeout, deadline
+
+    async def _check_upload_size(
+        self,
+        category: str,
+        size_bytes: int,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient,
+    ) -> None:
+        # A policy rejection must not close a caller-supplied transport. Custom HTTPX
+        # auth can also buffer a response before the SDK's decoded byte cap applies.
+        if not self._client._can_read_upload_policy:
+            await checkpoint()
+            return
+        policy_timeout, deadline = self._upload_policy_timeouts(timeout)
         try:
             limit = await self._get_upload_limit(
                 category, timeout=policy_timeout, http_client=http_client, deadline=deadline
