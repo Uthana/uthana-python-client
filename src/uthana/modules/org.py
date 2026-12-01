@@ -150,14 +150,22 @@ class OrgModule(_BaseModule):
                 for phase, seconds in phases.items()
             }
         )
+        lookup = asyncio.create_task(self.get_upload_limit(category, timeout=policy_timeout))
         try:
-            limit = await asyncio.wait_for(
-                self.get_upload_limit(category, timeout=policy_timeout),
-                timeout=policy_timeout.read,
-            )
-        except (UthanaError, httpx.RequestError, asyncio.TimeoutError):
+            # asyncio.wait_for can swallow caller cancellation on Python 3.10 and 3.11.
+            done, _ = await asyncio.wait({lookup}, timeout=policy_timeout.read)
+            if not done:
+                return
+            limit = lookup.result()
+        except (UthanaError, httpx.RequestError):
             # Older servers and temporary lookup failures leave enforcement to the upload API.
             return
+        finally:
+            if not lookup.done():
+                lookup.cancel()
+                await asyncio.wait({lookup})
+            if not lookup.cancelled():
+                lookup.exception()
         if limit is not None and size_bytes > limit:
             raise ValueError(
                 f"Your organization can upload files up to {limit / (1024 * 1024):g} MiB "

@@ -1,5 +1,6 @@
 """Character inputs use the current organization's advertised limits."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -80,3 +81,22 @@ async def test_public_policy_lookup_preserves_authentication_error() -> None:
     )
     with pytest.raises(UthanaError, match="Invalid credentials"):
         await client.org.get_upload_limit("character_mesh")
+
+
+@pytest.mark.asyncio
+async def test_cancelling_as_policy_lookup_completes_does_not_submit_upload() -> None:
+    requests = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert json.loads(request.content)["query"] == "query { org { upload_limits } }"
+        upload.cancel()
+        return httpx.Response(200, json={"data": {"org": {"upload_limits": []}}})
+
+    client = Uthana(
+        "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
+    )
+    upload = asyncio.create_task(client.characters.create_from_bytes("character.glb", b"glTF"))
+    with pytest.raises(asyncio.CancelledError):
+        await upload
+    assert len(requests) == 1
