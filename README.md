@@ -57,7 +57,9 @@ async HTTP transports for testing. `max_response_bytes` bounds decoded GraphQL
 hide a successful upload or generation receipt. To opt into a separate mutation
 limit, set `max_mutation_response_bytes`. Media and character-metadata methods
 accept their own `max_bytes`.
-Character mesh and image uploads check the organization's advertised limit. Byte
+Character mesh and image uploads check the organization's advertised limit. With
+custom HTTPX auth and a configured query response limit, the upload API enforces
+the organization policy. Byte
 snapshots also have client defaults of 128 MiB for meshes and 16 MiB for reference
 images. File uploads retain streaming and the configured client
 timeout; pass `max_bytes` to opt into a bounded snapshot. Bounded character file

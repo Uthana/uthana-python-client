@@ -363,3 +363,30 @@ async def test_cancelling_upload_keeps_cancellation_when_policy_close_stalls(
         await asyncio.wait_for(upload, timeout=1)
     assert upload.cancelled()
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_upload_policy_does_not_bypass_response_memory_limit_with_custom_auth() -> None:
+    requests = []
+
+    class ResponseAuth(httpx.Auth):
+        requires_response_body = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert "multipart/form-data" in request.headers["content-type"]
+        return httpx.Response(
+            200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
+        )
+
+    client = Uthana(
+        access_token=ResponseAuth(),
+        telemetry=False,
+        trust_env=False,
+        transport=httpx.MockTransport(handler),
+        max_response_bytes=8,
+    )
+    assert await client.org.get_upload_limit("character_mesh") is None
+    result = await client.characters.create_from_bytes("character.glb", b"glTF")
+    assert result.character_id == "ch1"
+    assert len(requests) == 1
