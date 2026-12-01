@@ -8,7 +8,6 @@ import httpx
 import pytest
 
 from uthana import Uthana, UthanaError
-from uthana.modules import org
 
 
 @pytest.mark.asyncio
@@ -91,7 +90,8 @@ async def test_cancelling_as_policy_lookup_completes_does_not_submit_upload() ->
     async def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         assert json.loads(request.content)["query"] == "query { org { upload_limits } }"
-        upload.cancel()
+        asyncio.get_running_loop().call_soon(upload.cancel)
+        await asyncio.sleep(0)
         return httpx.Response(200, json={"data": {"org": {"upload_limits": []}}})
 
     client = Uthana(
@@ -130,34 +130,29 @@ async def test_policy_preserves_split_timeouts_without_using_read_as_total_deadl
         )
 
 
-@pytest.mark.asyncio
-async def test_policy_timeout_does_not_wait_for_transport_cleanup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    finish_cleanup = asyncio.Event()
-    did_exit = asyncio.Event()
-    monkeypatch.setattr(org, "UPLOAD_POLICY_TIMEOUT_SECONDS", 0.01)
+def test_sync_upload_starts_after_timed_out_policy_transport_has_closed() -> None:
+    class UploadTransport(httpx.AsyncBaseTransport):
+        def __init__(self) -> None:
+            self.policy_closed = False
+            self.close_count = 0
 
-    async def handler(request: httpx.Request) -> httpx.Response:
-        if "application/json" in request.headers["content-type"]:
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                await finish_cleanup.wait()
-                did_exit.set()
-                raise httpx.ReadError("Policy connection closed", request=request) from None
-        data = {"create_character": {"character": {"id": "ch1"}}}
-        return httpx.Response(200, json={"data": data})
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if "application/json" in request.headers["content-type"]:
+                assert request.extensions["timeout"]["read"] == 5
+                raise httpx.ReadTimeout("Policy lookup timed out", request=request)
+            assert self.policy_closed
+            assert self.close_count == 1
+            return httpx.Response(
+                200, json={"data": {"create_character": {"character": {"id": "ch1"}}}}
+            )
 
-    client = Uthana(
-        "synthetic", telemetry=False, trust_env=False, transport=httpx.MockTransport(handler)
-    )
-    try:
-        result = await asyncio.wait_for(
-            client.characters.create_from_bytes("character.glb", b"glTF"), timeout=0.5
-        )
-        assert result.character_id == "ch1"
-        assert not did_exit.is_set()
-    finally:
-        finish_cleanup.set()
-        await asyncio.wait_for(did_exit.wait(), timeout=1)
+        async def aclose(self) -> None:
+            await asyncio.sleep(0)
+            self.close_count += 1
+            self.policy_closed = True
+
+    transport = UploadTransport()
+    client = Uthana("synthetic", telemetry=False, trust_env=False, transport=transport)
+    result = client.characters.create_from_bytes_sync("character.glb", b"glTF")
+    assert result.character_id == "ch1"
+    assert transport.close_count == 2
