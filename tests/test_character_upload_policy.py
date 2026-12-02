@@ -627,3 +627,27 @@ def test_sync_standalone_policy_lookup_preserves_custom_auth_status() -> None:
         client.org.get_upload_limit_sync("character_mesh")
     assert failure.value.status_code == 401
     assert failure.value.kind == "http"
+
+
+def test_standalone_policy_lookup_handles_buffered_missing_field() -> None:
+    class StatusAuth(httpx.Auth):
+        requires_response_body = True
+
+        def auth_flow(
+            self, request: httpx.Request
+        ) -> Generator[httpx.Request, httpx.Response, None]:
+            response = yield request
+            response.raise_for_status()
+
+    client = policy_client(
+        access_token=StatusAuth(),
+        telemetry=False,
+        trust_env=False,
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                400,
+                json={"errors": [{"message": 'Cannot query field "upload_limits" on type "Org".'}]},
+            )
+        ),
+    )
+    assert client.org.get_upload_limit_sync("character_mesh") is None

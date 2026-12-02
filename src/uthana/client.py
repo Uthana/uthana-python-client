@@ -376,8 +376,15 @@ class Uthana:
         except httpx.HTTPStatusError as error:
             # A custom auth flow can reject the policy response before yielding it.
             if error.response is observed_policy_response:
+                try:
+                    buffered = error.response.content[:65536]
+                except httpx.ResponseNotRead:
+                    buffered = b""
                 raise UthanaError(
-                    error.response.status_code, error.response.reason_phrase, kind="http"
+                    error.response.status_code,
+                    error.response.reason_phrase,
+                    kind="http",
+                    response_data=self._error_response_data(buffered),
                 ) from None
             raise
         except (TimeoutError, httpx.RequestError) as error:

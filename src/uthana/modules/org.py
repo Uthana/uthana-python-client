@@ -242,8 +242,10 @@ class OrgModule(_BaseModule):
             checkpoint()
         )  # A shielded policy response close may have deferred caller cancellation.
         if limit is not None and size_bytes > limit:
+            mib = 1024 * 1024
+            maximum = f"{limit // mib} MiB" if limit % mib == 0 else f"{limit:,} bytes"
             raise ValueError(
-                f"Your organization can upload files up to {limit / (1024 * 1024):g} MiB "
+                f"Your organization can upload files up to {maximum} "
                 f"for {category.replace('_', ' ')}. Choose a smaller file."
             )
 
