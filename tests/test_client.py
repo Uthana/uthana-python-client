@@ -13,6 +13,7 @@
 import asyncio
 import os
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -78,11 +79,19 @@ def test_create_text_to_motion_vqvae_v1_fbx(client: Uthana) -> None:
 
 @requires_api_key
 def test_create_character_glb(client: Uthana) -> None:
-    output = client.characters.create_from_file_sync(str(FIXTURES_DIR / "pig.glb"))
+    # A unique name per run makes the first upload a fresh check (the name is part of
+    # the server's duplicate check), so it must return a real score.
+    name = f"sdk-test-pig-{uuid.uuid4().hex[:12]}"
+    output = client.characters.create_from_file_sync(str(FIXTURES_DIR / "pig.glb"), name=name)
 
     assert output.character_id
     assert output.url
     assert output.auto_rig_confidence is not None and output.auto_rig_confidence < 0.5
+
+    # The same file and name again matches duplicate detection: same character, no score.
+    repeat = client.characters.create_from_file_sync(str(FIXTURES_DIR / "pig.glb"), name=name)
+    assert repeat.character_id == output.character_id
+    assert repeat.auto_rig_confidence is None
 
     ARTIFACTS_DIR.mkdir(exist_ok=True)
     data = client.characters.download_sync(output.character_id, output_format="glb")
@@ -92,11 +101,19 @@ def test_create_character_glb(client: Uthana) -> None:
 @pytest.mark.smoke
 @requires_api_key
 def test_create_character_fbx(client: Uthana) -> None:
-    output = client.characters.create_from_file_sync(str(FIXTURES_DIR / "wrestler.fbx"))
+    # A unique name per run makes the first upload a fresh check (the name is part of
+    # the server's duplicate check), so it must return a real score.
+    name = f"sdk-test-wrestler-{uuid.uuid4().hex[:12]}"
+    output = client.characters.create_from_file_sync(str(FIXTURES_DIR / "wrestler.fbx"), name=name)
 
     assert output.character_id
     assert output.url
     assert output.auto_rig_confidence is not None and output.auto_rig_confidence > 0.5
+
+    # The same file and name again matches duplicate detection: same character, no score.
+    repeat = client.characters.create_from_file_sync(str(FIXTURES_DIR / "wrestler.fbx"), name=name)
+    assert repeat.character_id == output.character_id
+    assert repeat.auto_rig_confidence is None
 
     ARTIFACTS_DIR.mkdir(exist_ok=True)
     data = client.characters.download_sync(output.character_id, output_format="fbx")
@@ -155,11 +172,19 @@ async def test_create_text_to_motion_diffusion_v2_glb_async(client: Uthana) -> N
 @requires_api_key
 @pytest.mark.asyncio
 async def test_create_character_glb_async(client: Uthana) -> None:
-    output = await client.characters.create_from_file(str(FIXTURES_DIR / "pig.glb"))
+    # A unique name per run makes the first upload a fresh check (the name is part of
+    # the server's duplicate check), so it must return a real score.
+    name = f"sdk-test-pig-async-{uuid.uuid4().hex[:12]}"
+    output = await client.characters.create_from_file(str(FIXTURES_DIR / "pig.glb"), name=name)
 
     assert output.character_id
     assert output.url
     assert output.auto_rig_confidence is not None and output.auto_rig_confidence < 0.5
+
+    # The same file and name again matches duplicate detection: same character, no score.
+    repeat = await client.characters.create_from_file(str(FIXTURES_DIR / "pig.glb"), name=name)
+    assert repeat.character_id == output.character_id
+    assert repeat.auto_rig_confidence is None
 
     ARTIFACTS_DIR.mkdir(exist_ok=True)
     data = await client.characters.download(output.character_id, output_format="glb")
@@ -169,11 +194,19 @@ async def test_create_character_glb_async(client: Uthana) -> None:
 @requires_api_key
 @pytest.mark.asyncio
 async def test_create_character_fbx_async(client: Uthana) -> None:
-    output = await client.characters.create_from_file(str(FIXTURES_DIR / "wrestler.fbx"))
+    # A unique name per run makes the first upload a fresh check (the name is part of
+    # the server's duplicate check), so it must return a real score.
+    name = f"sdk-test-wrestler-async-{uuid.uuid4().hex[:12]}"
+    output = await client.characters.create_from_file(str(FIXTURES_DIR / "wrestler.fbx"), name=name)
 
     assert output.character_id
     assert output.url
     assert output.auto_rig_confidence is not None and output.auto_rig_confidence > 0.5
+
+    # The same file and name again matches duplicate detection: same character, no score.
+    repeat = await client.characters.create_from_file(str(FIXTURES_DIR / "wrestler.fbx"), name=name)
+    assert repeat.character_id == output.character_id
+    assert repeat.auto_rig_confidence is None
 
     ARTIFACTS_DIR.mkdir(exist_ok=True)
     data = await client.characters.download(output.character_id, output_format="fbx")
