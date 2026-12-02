@@ -127,7 +127,12 @@ class OrgModule(_BaseModule):
     async def get_upload_limit(
         self, category: str, *, timeout: float | httpx.Timeout | None = None
     ) -> int | None:
-        """Return the organization's upload limit in bytes when available."""
+        """Return the organization's upload limit in bytes when available.
+
+        This metadata query has a five-second deadline, or less if a shorter
+        timeout is configured. HTTPX timeouts also apply to individual phases.
+        If the client cannot safely preflight, the upload endpoint enforces the limit.
+        """
         if not self._client._can_read_upload_policy:
             return None
         policy_timeout, deadline = self._upload_policy_timeouts(timeout)
@@ -142,7 +147,7 @@ class OrgModule(_BaseModule):
     def get_upload_limit_sync(
         self, category: str, *, timeout: float | httpx.Timeout | None = None
     ) -> int | None:
-        """Return the organization's upload limit in bytes when available (sync)."""
+        """Return the organization's upload limit with the same deadline as the async lookup."""
         return asyncio.run(self.get_upload_limit(category, timeout=timeout))
 
     async def _get_upload_limit(
