@@ -656,7 +656,7 @@ uthana_client = Uthana("your-api-key", domain="custom.example.com")
 
 ## Support
 
-- [Discord](https://discord.gg/PbMzMPSyTG) for community support
+- [Discord](https://discord.gg/X7p3QtMvg7) for community support
 - [support@uthana.com](mailto:support@uthana.com) or Slack for priority support
 
 ## License
