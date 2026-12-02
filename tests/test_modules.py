@@ -16,6 +16,9 @@ from uthana.types import (
     UthanaError,
 )
 
+pytestmark = pytest.mark.usefixtures("without_upload_policy")
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

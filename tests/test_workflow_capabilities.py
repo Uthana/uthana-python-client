@@ -16,6 +16,8 @@ from uthana import Uthana
 from uthana.graphql import q
 from uthana.types import Error, UthanaError, VtmModelType
 
+pytestmark = pytest.mark.usefixtures("without_upload_policy")
+
 
 def client_for(handler) -> Uthana:
     return Uthana(

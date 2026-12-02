@@ -57,9 +57,11 @@ async HTTP transports for testing. `max_response_bytes` bounds decoded GraphQL
 hide a successful upload or generation receipt. To opt into a separate mutation
 limit, set `max_mutation_response_bytes`. Media and character-metadata methods
 accept their own `max_bytes`.
-Character byte-snapshot uploads are bounded at 128 MiB by default;
-reference-image preparation is bounded at 16 MiB. Existing file-upload
-entry points for characters retain streaming without an input-size limit and the configured client
+Character mesh and image uploads check the organization's advertised limit. The
+upload API enforces the policy when using a caller-supplied transport or when custom
+HTTPX auth is combined with a configured query response limit. Byte
+snapshots also have client defaults of 128 MiB for meshes and 16 MiB for reference
+images. File uploads retain streaming and the configured client
 timeout; pass `max_bytes` to opt into a bounded snapshot. Bounded character file
 uploads use the same 360-second phase timeout (15 seconds to connect) as byte
 uploads unless `timeout` is explicitly supplied. Call `close()`
@@ -445,7 +447,7 @@ result = await uthana_client.characters.generate_from_image(
 print(result.character["id"])
 ```
 
-Preparation accepts a nonempty PNG/JPEG byte snapshot up to 16 MiB by default.
+Preparation accepts a nonempty PNG/JPEG byte snapshot within your organization's upload limit.
 The calling integration should validate image content and dimensions. Preparation
 returns an intermediate character ID and image key, not a finished rig. Both
 steps are synchronous API operations despite the async Python interface; set a

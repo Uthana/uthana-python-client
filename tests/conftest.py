@@ -5,8 +5,12 @@
 # Uses pytest_configure so env is loaded before any test module is imported.
 
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import pytest
 from dotenv import load_dotenv
+
+from uthana.modules.org import OrgModule
 
 
 def pytest_configure(config):
@@ -23,3 +27,9 @@ def pytest_report_header(config):
     key = os.environ.get("UTHANA_API_KEY", "")
     status = "yes" if key and key != "xxx" else "no"
     return f"UTHANA_API_KEY from .env: {status}"
+
+
+@pytest.fixture
+def without_upload_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep existing transport tests focused on their upload and generation requests."""
+    monkeypatch.setattr(OrgModule, "_get_upload_limit", AsyncMock(return_value=None))
