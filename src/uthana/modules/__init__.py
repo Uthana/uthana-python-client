@@ -1,6 +1,6 @@
 # (c) Copyright 2026 Uthana, Inc. All Rights Reserved
 
-"""Client modules for generation, asset management, and jobs."""
+"""API modules (Ttm, Vtm, Itp, characters, motions, org, jobs)."""
 
 from .characters import CharactersModule
 from .itp import ItpModule
