@@ -14,10 +14,10 @@ from .graphql import q
 from .models import models
 from .modules import (
     CharactersModule,
+    ItpModule,
     JobsModule,
     MotionsModule,
     OrgModule,
-    PosesModule,
     TtmModule,
     VtmModule,
 )
@@ -46,6 +46,7 @@ class Uthana:
 
     - ttm: text to motion
     - vtm: video to motion
+    - itp: image to pose
     - characters: character management
     - motions: motion management
     - org: user and organization info
@@ -119,8 +120,8 @@ class Uthana:
             self._log_init()
 
         self.ttm = TtmModule(self)
-        self.poses = PosesModule(self)
         self.vtm = VtmModule(self)
+        self.itp = ItpModule(self)
         self.characters = CharactersModule(self)
         self.motions = MotionsModule(self)
         self.org = OrgModule(self)

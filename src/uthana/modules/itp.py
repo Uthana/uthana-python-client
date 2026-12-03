@@ -12,7 +12,7 @@ from ._base import _BaseModule
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
 
-class PosesModule(_BaseModule):
+class ItpModule(_BaseModule):
     async def create(
         self,
         file_path: str | Path,

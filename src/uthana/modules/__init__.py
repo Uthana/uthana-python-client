@@ -1,21 +1,21 @@
 # (c) Copyright 2026 Uthana, Inc. All Rights Reserved
 
-"""API modules (Ttm, Vtm, characters, motions, org, jobs)."""
+"""Client modules for generation, asset management, and jobs."""
 
 from .characters import CharactersModule
+from .itp import ItpModule
 from .jobs import JobsModule
 from .motions import MotionsModule
 from .org import OrgModule
-from .poses import PosesModule
 from .ttm import TtmModule
 from .vtm import VtmModule
 
 __all__ = [
     "CharactersModule",
+    "ItpModule",
     "JobsModule",
     "MotionsModule",
     "OrgModule",
-    "PosesModule",
     "TtmModule",
     "VtmModule",
 ]

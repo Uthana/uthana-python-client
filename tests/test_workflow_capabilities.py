@@ -700,7 +700,7 @@ async def test_pose_upload_snapshot(tmp_path: Path) -> None:
     client = client_for(handler)
     path = tmp_path / "pose.webp"
     path.write_bytes(b"sample image")
-    assert await client.poses.create(path, character_id="cTarget", request_id="sample") == {
+    assert await client.itp.create(path, character_id="cTarget", request_id="sample") == {
         "id": "job1"
     }
     client.close()

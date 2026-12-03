@@ -703,7 +703,7 @@ Submit one still and poll the returned job for the saved motion ID. Pass that mo
 and the same character ID to the usual download operation. A successful pose costs $0.025.
 
 ```python
-job = await client.poses.create("pose.webp", character_id=character_id, request_id="pose-01")
+job = await client.itp.create("pose.webp", character_id=character_id, request_id="pose-01")
 status = await client.jobs.wait(job["id"])
 ```
 
