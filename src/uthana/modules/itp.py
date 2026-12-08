@@ -57,6 +57,8 @@ class ItpModule(_BaseModule):
         request_id: str | None = None,
     ) -> Job:
         """Submit a bounded in-memory image snapshot."""
+        if not isinstance(content, bytes):
+            raise ValueError("Pass the pose image content as bytes.")
         if not content or len(content) > MAX_IMAGE_BYTES:
             raise ValueError("Choose a nonempty pose image of at most 20 MiB.")
         return await self._client._graphql(
