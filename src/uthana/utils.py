@@ -34,6 +34,8 @@ def prepare_create_character(
     front_facing: bool | None,
     rerig_target: str | None,
     include_fingers: bool | None,
+    auto_rig_strip_namespace: bool | None = None,
+    auto_rig_feet_on_floor: bool | None = None,
 ) -> tuple[dict, str, str, str]:
     """Prepare variables and metadata for create_character mutation."""
     filename = os.path.basename(file_path)
@@ -49,6 +51,8 @@ def prepare_create_character(
         "auto_rig_front_facing": front_facing,
         "rerig_target": rerig_target,
         "include_fingers": include_fingers,
+        "auto_rig_strip_namespace": auto_rig_strip_namespace,
+        "auto_rig_feet_on_floor": auto_rig_feet_on_floor,
     }
     return variables, name, ext, filename
 
