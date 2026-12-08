@@ -276,6 +276,8 @@ async def test_character_snapshot_warning_name_and_timeout() -> None:
         "auto_rig_front_facing": True,
         "rerig_target": "humanoid",
         "include_fingers": True,
+        "auto_rig_strip_namespace": None,
+        "auto_rig_feet_on_floor": None,
     }
     assert "message" in operation["query"]
     assert request.extensions["timeout"]["read"] == 360
