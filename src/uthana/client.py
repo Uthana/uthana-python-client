@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import uuid
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
 from importlib.metadata import version as _pkg_version
-from typing import BinaryIO, Generator, TypeVar, cast, overload
+from typing import AsyncIterator, BinaryIO, Generator, TypeVar, cast, overload
 
 import httpx
+from anyio import fail_after, get_cancelled_exc_class, move_on_after
 
 from .graphql import q
 from .models import models
@@ -24,6 +27,7 @@ from .modules import (
 from .types import (
     DEFAULT_TIMEOUT,
     CreateCharacterResult,
+    Error,
     ModelType,
     OutputFormat,
     UthanaError,
@@ -39,6 +43,56 @@ class _BearerAuth(httpx.Auth):
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
         request.headers["Authorization"] = f"Bearer {self._token}"
         yield request
+
+
+POLICY_CLEANUP_TIMEOUT_SECONDS = 1
+
+
+class _PolicyResponseCleanupError(Error):
+    """The policy connection could not be released safely."""
+
+    def __init__(self, status_code: int, *, cancellation: BaseException | None = None) -> None:
+        self.status_code = status_code
+        self.cancellation = cancellation
+        super().__init__("Could not release the upload policy response. No upload was submitted.")
+
+
+def _unauthenticated_upload_policy_error() -> UthanaError:
+    return UthanaError(
+        401, "Upload policy request was not authenticated. No upload was submitted.", kind="http"
+    )
+
+
+class _DeadlineResponseStream(httpx.AsyncByteStream):
+    """Allow HTTPX to release the response even after the read deadline."""
+
+    def __init__(self, stream: httpx.AsyncByteStream, *, status_code: int) -> None:
+        self._stream = stream
+        self._status_code = status_code
+        self.read_failed = False
+        self.cleanup_failed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        try:
+            async for part in self._stream:
+                yield part
+        except (get_cancelled_exc_class(), httpx.RequestError, TimeoutError):
+            self.read_failed = True
+            raise
+
+    async def aclose(self) -> None:
+        is_cancellation_pending = isinstance(sys.exc_info()[1], get_cancelled_exc_class())
+        try:
+            with fail_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True):
+                await self._stream.aclose()
+        except get_cancelled_exc_class():
+            self.cleanup_failed = True
+            raise
+        except Exception:
+            self.cleanup_failed = True
+            if not is_cancellation_pending:
+                raise _PolicyResponseCleanupError(self._status_code) from None
+            # Preserve the cancellation already unwinding HTTPX's response context.
 
 
 class Uthana:
@@ -112,6 +166,9 @@ class Uthana:
         self._validate_response_limit(max_response_bytes)
         self._validate_response_limit(max_mutation_response_bytes)
         self._max_response_bytes = max_response_bytes
+        self._can_read_upload_policy = transport is None and (
+            max_response_bytes is None or not isinstance(access_token, httpx.Auth)
+        )
         self._max_mutation_response_bytes = max_mutation_response_bytes
         self.session = httpx.Client(
             auth=self._auth, timeout=timeout, trust_env=trust_env, follow_redirects=False
@@ -170,6 +227,38 @@ class Uthana:
             return None
         return result if isinstance(result, dict) else None
 
+    def _new_http_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            auth=self._auth,
+            timeout=self._timeout,
+            transport=self._transport,
+            trust_env=self._trust_env,
+            follow_redirects=False,
+        )
+
+    @asynccontextmanager
+    async def _upload_http_client(self) -> AsyncIterator[httpx.AsyncClient]:
+        async with AsyncExitStack() as clients:
+            http_client = await clients.enter_async_context(self._new_http_client())
+            try:
+                yield http_client
+            except _PolicyResponseCleanupError as error:
+                # Discard the unsafe transport without waiting indefinitely for it.
+                with (
+                    suppress(Exception),
+                    move_on_after(POLICY_CLEANUP_TIMEOUT_SECONDS, shield=True),
+                ):
+                    await clients.aclose()
+                if error.cancellation is not None:
+                    raise error.cancellation from None
+                if error.status_code == 401:
+                    raise UthanaError(
+                        401,
+                        "Could not release the HTTP 401 policy response. No upload was submitted.",
+                        kind="http",
+                    ) from None
+                raise
+
     async def _request_bytes(
         self,
         method: str,
@@ -177,55 +266,136 @@ class Uthana:
         *,
         max_bytes: int | None = None,
         mutating: bool = False,
+        http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
         **kwargs,
     ) -> bytes:
         """Read a response with optional decoded-byte bounds and no automatic retries.
 
-        A fresh client per call remains safe across sequential event loops. HTTPX transport
-        failures are preserved so callers can distinguish connection failures from ambiguous
+        Use a fresh client unless a workflow supplies one for sequential requests. HTTPX
+        transport failures are preserved so callers can distinguish connection failures from ambiguous
         failures after a write. Redirects are never followed, including for authenticated URLs.
         """
         self._validate_response_limit(max_bytes)
-        async with httpx.AsyncClient(
-            auth=self._auth,
-            timeout=self._timeout,
-            transport=self._transport,
-            trust_env=self._trust_env,
-            follow_redirects=False,
-        ) as client:
-            async with client.stream(method, url, follow_redirects=False, **kwargs) as response:
-                body = bytearray()
-                # Retain the known HTTP status even if an error page is enormous. Successful
-                # response limits are strict; error descriptions are bounded and may truncate.
-                error_limit = min(max_bytes, 65536) if max_bytes is not None else 65536
-                async for part in response.aiter_bytes(chunk_size=65536):
-                    if not response.is_success:
-                        body.extend(part[: error_limit - len(body)])
-                        if len(body) >= error_limit:
-                            break
-                    else:
-                        if max_bytes is not None and len(part) > max_bytes - len(body):
-                            raise UthanaError(
-                                response.status_code,
-                                (
-                                    "Mutation response exceeded the configured byte limit; "
-                                    "the operation may have succeeded. Inspect the result "
-                                    "before resubmitting."
-                                    if mutating
-                                    else "Response exceeded the configured byte limit"
-                                ),
-                                kind="uncertain" if mutating else "response_too_large",
-                            )
-                        body.extend(part)
-                data = bytes(body)
-                if not response.is_success:
-                    raise UthanaError(
-                        response.status_code,
-                        data.decode("utf-8", errors="replace"),
-                        kind="http",
-                        response_data=self._error_response_data(data),
+        context = nullcontext(http_client) if http_client is not None else self._new_http_client()
+        deadline_scope = fail_after(deadline) if deadline is not None else nullcontext()
+        policy_status: int | None = None
+        observed_policy_response: httpx.Response | None = None
+
+        async def reset_policy_response(request: httpx.Request) -> None:
+            # An auth retry can reuse the same Request object.
+            nonlocal observed_policy_response
+            observed_policy_response = None
+
+        async def protect_policy_response(response: httpx.Response) -> None:
+            # Response hooks run before an HTTPX auth flow can consume the body.
+            nonlocal observed_policy_response
+            observed_policy_response = response
+            if isinstance(response.stream, httpx.AsyncByteStream):
+                response.stream = _DeadlineResponseStream(
+                    response.stream, status_code=response.status_code
+                )
+
+        def policy_cleanup_failed() -> bool:
+            if observed_policy_response is None:
+                return False
+            stream = observed_policy_response.stream
+            return isinstance(stream, _DeadlineResponseStream) and stream.cleanup_failed
+
+        def policy_denied_authentication(failure: Exception) -> bool:
+            if policy_status == 401:
+                return True
+            # Some auth flows read the response before yielding a final result. A failed
+            # read of a 401 is different from an interrupted refresh after a complete read.
+            if observed_policy_response is None or observed_policy_response.status_code != 401:
+                return False
+            stream = observed_policy_response.stream
+            if isinstance(stream, _DeadlineResponseStream) and stream.read_failed:
+                return True
+            if isinstance(failure, httpx.RequestError):
+                with suppress(RuntimeError):  # HTTPX may raise before attaching a request.
+                    return failure.request is observed_policy_response.request
+            return False
+
+        try:
+            async with context as client, AsyncExitStack() as responses:
+                if http_client is not None:
+                    # Reuse the connection without carrying cookies across GraphQL operations.
+                    client.cookies.clear()
+                if deadline is not None:
+                    request_hooks = client.event_hooks["request"]
+                    request_hooks.append(reset_policy_response)
+                    responses.callback(request_hooks.remove, reset_policy_response)
+                    response_hooks = client.event_hooks["response"]
+                    response_hooks.append(protect_policy_response)
+                    responses.callback(response_hooks.remove, protect_policy_response)
+                # Let the response close outside the deadline before a shared client is reused.
+                with deadline_scope:
+                    response = await responses.enter_async_context(
+                        client.stream(method, url, follow_redirects=False, **kwargs)
                     )
-                return data
+                    if deadline is not None:
+                        # Only this response has finished the HTTPX authorization flow.
+                        policy_status = response.status_code
+                    body = bytearray()
+                    # Retain the known HTTP status even if an error page is enormous. Successful
+                    # response limits are strict; error descriptions are bounded and may truncate.
+                    error_limit = min(max_bytes, 65536) if max_bytes is not None else 65536
+                    async for part in response.aiter_bytes(chunk_size=65536):
+                        if not response.is_success:
+                            body.extend(part[: error_limit - len(body)])
+                            if len(body) >= error_limit:
+                                break
+                        else:
+                            if max_bytes is not None and len(part) > max_bytes - len(body):
+                                raise UthanaError(
+                                    response.status_code,
+                                    (
+                                        "Mutation response exceeded the configured byte limit; "
+                                        "the operation may have succeeded. Inspect the result "
+                                        "before resubmitting."
+                                        if mutating
+                                        else "Response exceeded the configured byte limit"
+                                    ),
+                                    kind="uncertain" if mutating else "response_too_large",
+                                )
+                            body.extend(part)
+                    data = bytes(body)
+                    if not response.is_success:
+                        raise UthanaError(
+                            response.status_code,
+                            data.decode("utf-8", errors="replace"),
+                            kind="http",
+                            response_data=self._error_response_data(data),
+                        )
+                    return data
+
+        except get_cancelled_exc_class() as error:
+            if observed_policy_response is not None and policy_cleanup_failed():
+                raise _PolicyResponseCleanupError(
+                    observed_policy_response.status_code, cancellation=error
+                ) from None
+            raise
+        except httpx.HTTPStatusError as error:
+            # A custom auth flow can reject the policy response before yielding it.
+            if error.response is observed_policy_response:
+                try:
+                    buffered = error.response.content[:65536]
+                except httpx.ResponseNotRead:
+                    buffered = b""
+                raise UthanaError(
+                    error.response.status_code,
+                    error.response.reason_phrase,
+                    kind="http",
+                    response_data=self._error_response_data(buffered),
+                ) from None
+            raise
+        except (TimeoutError, httpx.RequestError) as error:
+            if observed_policy_response is not None and policy_cleanup_failed():
+                raise _PolicyResponseCleanupError(observed_policy_response.status_code) from None
+            if policy_denied_authentication(error):
+                raise _unauthenticated_upload_policy_error() from None
+            raise
 
     @overload
     async def _graphql(
@@ -238,6 +408,8 @@ class Uthana:
         return_type: None = None,
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
     ) -> dict: ...
 
     @overload
@@ -251,6 +423,8 @@ class Uthana:
         return_type: type[_T],
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
     ) -> _T: ...
 
     async def _graphql(
@@ -263,6 +437,8 @@ class Uthana:
         return_type: type[_T] | None = None,
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
     ) -> dict | _T:
         """Execute a single GraphQL operation with optional upload and timeout.
 
@@ -288,6 +464,10 @@ class Uthana:
         kwargs["headers"] = {"Accept": "application/json"}
         if timeout is not None:
             kwargs["timeout"] = timeout
+        if http_client is not None:
+            kwargs["http_client"] = http_client
+        if deadline is not None:
+            kwargs["deadline"] = deadline
         body = await self._request_bytes(
             "POST", self.graphql_url, max_bytes=response_limit, mutating=mutating, **kwargs
         )

@@ -6,6 +6,7 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = [
+    "anyio>=4,<5",
     "httpx",
     "tomli>=2.0.0; python_version < '3.11'",
 ]

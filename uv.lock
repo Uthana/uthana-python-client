@@ -579,6 +579,7 @@ name = "uthana"
 version = "0.10.3"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "httpx" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
@@ -597,6 +598,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4,<5" },
     { name = "httpx" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0.0" },
 ]
