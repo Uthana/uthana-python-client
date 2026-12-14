@@ -698,3 +698,16 @@ For server-side asset search, ordering, and cursor pagination, see [Find charact
 See [Jobs and download history](docs/jobs-and-motion-history.md) for known-job polling and download history.
 
 See [Motion feedback](docs/motion-feedback.md) for readable votes, clearing and explicit favorites.
+
+### Image to pose
+
+Submit one still and poll the returned job for the saved motion ID. Pass that motion ID
+and the same character ID to the usual download operation. A successful pose costs $0.025.
+
+```python
+job = await client.itp.create("pose.webp", character_id=character_id, request_id="pose-01")
+status = await client.jobs.wait(job["id"])
+```
+
+Supports single-frame PNG, JPEG and WebP up to 20 MiB and 20 megapixels.
+Reuse the same request ID and inputs when recovering a submission.

@@ -102,6 +102,18 @@ mutation CreateCharacter(
 }
 """
 
+    CREATE_IMAGE_TO_POSE = """
+mutation CreateImagePose(
+    $file: Upload!, $motion_name: String!, $character_id: String, $request_id: String
+) {
+    create_image_to_pose(
+        file: $file, motion_name: $motion_name, character_id: $character_id, request_id: $request_id
+    ) {
+        job { id status model }
+    }
+}
+"""
+
     CREATE_VIDEO_TO_MOTION = """
 mutation CreateVideoToMotion($file: Upload!, $motion_name: String!, $model: String) {
     create_video_to_motion(file: $file, motion_name: $motion_name, model: $model) {
