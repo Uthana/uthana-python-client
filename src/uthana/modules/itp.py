@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import httpx
+
 from ..graphql import q
-from ..types import Job
+from ..types import Job, UthanaError
 from ._base import _BaseModule
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_MOTION_NAME_CHARACTERS = 200
 
 
 class ItpModule(_BaseModule):
@@ -61,15 +64,37 @@ class ItpModule(_BaseModule):
             raise ValueError("Pass the pose image content as bytes.")
         if not content or len(content) > MAX_IMAGE_BYTES:
             raise ValueError("Choose a nonempty pose image of at most 20 MiB.")
-        return await self._client._graphql(
-            q.CREATE_IMAGE_TO_POSE,
-            {
-                "file": None,
-                "motion_name": Path(filename).stem if motion_name is None else motion_name,
-                "character_id": character_id,
-                "request_id": request_id,
-            },
-            upload=(Path(filename).name, content),
-            path="create_image_to_pose.job",
-            return_type=Job,
-        )
+        path = Path(filename)
+        if motion_name is None:
+            stem = path.stem
+            motion_name = (
+                stem if stem.strip() and len(stem) <= MAX_MOTION_NAME_CHARACTERS else "pose"
+            )
+        try:
+            job = await self._client._graphql(
+                q.CREATE_IMAGE_TO_POSE,
+                {
+                    "file": None,
+                    "motion_name": motion_name,
+                    "character_id": character_id,
+                    "request_id": request_id,
+                },
+                upload=(path.name, content),
+                path="create_image_to_pose.job",
+                return_type=Job,
+            )
+        except httpx.TransportError as error:
+            raise UthanaError(
+                502,
+                "Pose submission was not confirmed. Check existing pose jobs before resubmitting.",
+                kind="uncertain",
+            ) from error
+        job_id = job.get("id") if isinstance(job, dict) else None
+        if not isinstance(job_id, str) or not job_id.strip():
+            raise UthanaError(
+                502,
+                "Pose submission returned no valid job ID. "
+                "Check existing pose jobs before resubmitting.",
+                kind="uncertain",
+            )
+        return job
