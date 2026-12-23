@@ -6,11 +6,20 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import re
 from collections.abc import Sequence
 
+import httpx
+from anyio.lowlevel import checkpoint
+
 from ..graphql import q
-from ..types import LedgerEntry, Org, User
+from ..types import LedgerEntry, Org, User, UthanaError
 from ._base import _BaseModule
+
+UPLOAD_POLICY_TIMEOUT_SECONDS = 5
+MISSING_UPLOAD_POLICY_FIELD = re.compile(
+    r"^(?:cannot query field|unknown field)\s+[\x22\x27]?upload_limits\b", re.IGNORECASE
+)
 
 LEDGER_HISTORY_DAYS = 7
 
@@ -114,6 +123,131 @@ class OrgModule(_BaseModule):
     def get_org_sync(self) -> Org:
         """Get current organization information including quota (sync)."""
         return asyncio.run(self.get_org())
+
+    async def get_upload_limit(
+        self, category: str, *, timeout: float | httpx.Timeout | None = None
+    ) -> int | None:
+        """Return the organization's upload limit in bytes when available.
+
+        This metadata query has a five-second deadline, or less if a shorter
+        timeout is configured. HTTPX timeouts also apply to individual phases.
+        If the client cannot safely preflight, the upload endpoint enforces the limit.
+        """
+        if not self._client._can_read_upload_policy:
+            return None
+        policy_timeout, deadline = self._upload_policy_timeouts(timeout)
+        async with self._client._upload_http_client() as http_client:
+            limit = await self._get_upload_limit(
+                category, timeout=policy_timeout, http_client=http_client, deadline=deadline
+            )
+
+        await checkpoint()
+        return limit
+
+    def get_upload_limit_sync(
+        self, category: str, *, timeout: float | httpx.Timeout | None = None
+    ) -> int | None:
+        """Return the organization's upload limit with the same deadline as the async lookup."""
+        return asyncio.run(self.get_upload_limit(category, timeout=timeout))
+
+    async def _get_upload_limit(
+        self,
+        category: str,
+        *,
+        timeout: float | httpx.Timeout | None,
+        http_client: httpx.AsyncClient | None = None,
+        deadline: float | None = None,
+    ) -> int | None:
+        try:
+            policies: object = await self._client._graphql(
+                "query { org { upload_limits } }",
+                path="org.upload_limits",
+                timeout=timeout,
+                http_client=http_client,
+                deadline=deadline,
+            )
+        except UthanaError as error:
+            detail = error.response_data or {}
+            errors: object = detail.get("errors")
+            if (
+                (error.kind == "graphql" or (error.kind == "http" and error.status_code == 400))
+                and isinstance(errors, list)
+                and errors
+                and all(
+                    isinstance(entry, dict)
+                    and isinstance(message := entry.get("message"), str)
+                    and MISSING_UPLOAD_POLICY_FIELD.match(message)
+                    for entry in errors
+                )
+            ):
+                return None
+            raise
+        if isinstance(policies, list):
+            for policy in policies:
+                if isinstance(policy, dict) and policy.get("category") == category:
+                    limit = policy.get("max_bytes")
+                    return limit if type(limit) is int and limit > 0 else None
+        return None
+
+    def _upload_policy_timeouts(
+        self, timeout: float | httpx.Timeout | None
+    ) -> tuple[httpx.Timeout, float]:
+        upload_timeout = timeout if timeout is not None else self._client._timeout
+        phases = (
+            upload_timeout.as_dict()
+            if isinstance(upload_timeout, httpx.Timeout)
+            else httpx.Timeout(upload_timeout).as_dict()
+        )
+        policy_timeout = httpx.Timeout(
+            **{
+                phase: min(seconds, UPLOAD_POLICY_TIMEOUT_SECONDS)
+                if seconds is not None
+                else UPLOAD_POLICY_TIMEOUT_SECONDS
+                for phase, seconds in phases.items()
+            }
+        )
+        deadline = (
+            min(upload_timeout, UPLOAD_POLICY_TIMEOUT_SECONDS)
+            if isinstance(upload_timeout, (int, float))
+            else UPLOAD_POLICY_TIMEOUT_SECONDS
+        )
+        return policy_timeout, deadline
+
+    async def _check_upload_size(
+        self,
+        category: str,
+        size_bytes: int,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        http_client: httpx.AsyncClient,
+    ) -> None:
+        # A policy rejection must not close a caller-supplied transport. Custom HTTPX
+        # auth can also buffer a response before the SDK's decoded byte cap applies.
+        if not self._client._can_read_upload_policy:
+            await checkpoint()
+            return
+        policy_timeout, deadline = self._upload_policy_timeouts(timeout)
+        try:
+            limit = await self._get_upload_limit(
+                category, timeout=policy_timeout, http_client=http_client, deadline=deadline
+            )
+        except UthanaError as error:
+            if error.kind == "http" and error.status_code == 401:
+                raise
+            limit = None
+        except (httpx.RequestError, TimeoutError):
+            # Older servers and temporary lookup failures leave enforcement to the upload API.
+            limit = None
+        await (
+            checkpoint()
+        )  # A shielded policy response close may have deferred caller cancellation.
+        if limit is not None and size_bytes > limit:
+            mib = 1024 * 1024
+            maximum = f"{limit // mib} MiB" if limit % mib == 0 else f"{limit:,} bytes"
+            raise ValueError(
+                f"Your organization can upload files up to {maximum} "
+                f"for {category.replace('_', ' ')}. Choose a smaller file."
+            )
 
     async def get_usage(self) -> dict:
         """Get account quotas, subscription state, PAYG balance, and current prices."""

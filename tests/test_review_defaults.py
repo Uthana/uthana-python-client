@@ -9,6 +9,8 @@ from tests.test_stitch import clip
 from uthana import CharacterPreviewResult, StitchParams, Uthana, UthanaError
 from uthana.stitch import StitchParams as SubmoduleStitchParams
 
+pytestmark = pytest.mark.usefixtures("without_upload_policy")
+
 
 def invocation(client, operation, sync, kwargs):
     if operation == "prepare":
