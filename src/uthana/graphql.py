@@ -494,6 +494,14 @@ mutation TrimMotion($motion_id: String!, $name: String!, $start: Float!, $end: F
 }
 """
 
+    MIRROR_MOTION = """
+mutation MirrorMotion($motion_id: String!, $motion_name: String) {
+    mirror_motion(motion_id: $motion_id, motion_name: $motion_name) {
+        motion { id name }
+    }
+}
+"""
+
     DOWNLOAD_ALLOWED = """
 query DownloadAllowed($motion_id: String!, $character_id: String!) {
     motion_download_allowed(motion_id: $motion_id, character_id: $character_id) {
