@@ -1,5 +1,7 @@
 """Preflight validation for Image-to-Pose uploads."""
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
 from PIL import Image
@@ -7,6 +9,7 @@ from PIL import Image
 MAX_POSE_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_POSE_IMAGE_PIXELS = 20_000_000
 _POSE_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
+_POSE_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2)
 
 
 def validate_pose_image(content: bytes) -> None:
@@ -26,8 +29,21 @@ def validate_pose_image(content: bytes) -> None:
                 raise ValueError(
                     "Choose a still pose image. Export one frame as PNG, JPEG, or WebP."
                 )
+            if image.format != "PNG":
+                image.load()
+                return
+            # PNG verification checks chunk integrity. Loading checks the pixel data.
+            image.verify()
+        with Image.open(BytesIO(content), formats=("PNG",)) as image:
             image.load()
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise ValueError(size_message) from None
     except (OSError, SyntaxError):
         raise ValueError("Choose a readable PNG, JPEG, or WebP pose image.") from None
+
+
+async def validate_pose_image_async(content: bytes) -> None:
+    """Run pose preflight without blocking the event loop or decoding unbounded parallel images."""
+    await asyncio.get_running_loop().run_in_executor(
+        _POSE_IMAGE_WORKERS, validate_pose_image, content
+    )

@@ -2,6 +2,7 @@ import json
 from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
+from threading import get_ident
 from unittest.mock import AsyncMock, mock_open, patch
 
 import httpx
@@ -24,7 +25,14 @@ def poses() -> ItpModule:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "content", ["text", 42, bytearray(b"1234"), b"", b"\0" * (MAX_POSE_IMAGE_BYTES + 1)]
+    "content",
+    [
+        "text",
+        42,
+        bytearray(b"1234"),
+        b"",
+        pytest.param(b"\0" * (MAX_POSE_IMAGE_BYTES + 1), id="oversized"),
+    ],
 )
 async def test_invalid_pose_bytes_never_submit(poses: ItpModule, content: object) -> None:
     with pytest.raises(ValueError):
@@ -96,6 +104,30 @@ async def test_jpeg_with_multiple_pictures_never_submits(poses: ItpModule) -> No
     with pytest.raises(ValueError, match="Export one frame"):
         await poses.create_from_bytes("pose.jpg", content=content.getvalue())
     poses._client._graphql.assert_not_called()
+
+
+async def test_png_with_damaged_chunk_crc_never_submits(poses: ItpModule) -> None:
+    content = bytearray(b64decode(_IMAGES["png"]))
+    chunk_type = content.index(b"IDAT")
+    chunk_length = int.from_bytes(content[chunk_type - 4 : chunk_type], "big")
+    content[chunk_type + 4 + chunk_length] ^= 1
+    with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
+        await poses.create_from_bytes("pose.png", content=bytes(content))
+    poses._client._graphql.assert_not_called()
+
+
+async def test_pose_validation_runs_off_event_loop(
+    poses: ItpModule, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caller_thread = get_ident()
+
+    def validate(content: bytes) -> None:
+        assert get_ident() != caller_thread
+        validate_pose_image(content)
+
+    monkeypatch.setattr(pose_image, "validate_pose_image", validate)
+    await poses.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
+    poses._client._graphql.assert_awaited_once()
 
 
 @pytest.mark.parametrize("width", [5000, 5001])

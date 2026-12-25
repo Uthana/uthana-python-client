@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 
 from ..graphql import q
-from ..pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image
+from ..pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image_async
 from ..types import Job, UthanaError
 from ._base import _BaseModule
 
@@ -60,7 +60,7 @@ class ItpModule(_BaseModule):
         request_id: str | None = None,
     ) -> Job:
         """Submit a bounded in-memory image snapshot."""
-        validate_pose_image(content)
+        await validate_pose_image_async(content)
         path = Path(filename)
         if motion_name is None:
             stem = path.stem

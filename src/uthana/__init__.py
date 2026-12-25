@@ -4,7 +4,7 @@
 
 from .client import Client, Uthana
 from .file_formats import detect_file_format
-from .pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image
+from .pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image, validate_pose_image_async
 from .stitch import (
     MotionStep,
     StitchInput,
@@ -86,4 +86,5 @@ __all__ = [
     "detect_file_format",
     "MAX_POSE_IMAGE_BYTES",
     "validate_pose_image",
+    "validate_pose_image_async",
 ]
