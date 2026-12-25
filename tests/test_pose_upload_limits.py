@@ -120,8 +120,13 @@ async def test_jpeg_with_multiple_pictures_never_submits(poses: ItpModule) -> No
     poses._client._graphql.assert_not_called()
 
 
-async def test_ultra_hdr_jpeg_gain_map_counts_as_one_picture(poses: ItpModule) -> None:
+@pytest.mark.parametrize("prefix", [b"hdrgm", b"gain_"])
+async def test_ultra_hdr_jpeg_gain_map_counts_as_one_picture(
+    poses: ItpModule, prefix: bytes
+) -> None:
     content = b64decode(_IMAGES["ultraHdrJpeg"])
+    auxiliary = content.rindex(b"\xff\xd8")
+    content = content[:auxiliary] + content[auxiliary:].replace(b"hdrgm", prefix)
     await poses.create_from_bytes("pose.jpg", content=content)
     assert poses._client._graphql.await_args.kwargs["upload"] == ("pose.jpg", content)
 

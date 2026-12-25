@@ -24,8 +24,10 @@ _PIXEL_LIMIT_ERROR = "Choose a pose image of at most 20 megapixels."
 _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or WebP."
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
 _XMP_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
-_HDR_GAIN_MAP_NAMESPACE = b"http://ns.adobe.com/hdr-gain-map/1.0/"
-_HDR_GAIN_MAP_VERSION = re.compile(rb"""\shdrgm:Version\s*=\s*(["'])1\.0\1(?=[\s/>])""")
+_HDR_GAIN_MAP_NAMESPACE = re.compile(
+    rb"""\sxmlns:([^\s=:"'<>/]+)\s*=\s*(["'])http://ns\.adobe\.com/hdr-gain-map/1\.0/\2"""
+)
+_HDR_GAIN_MAP_VERSION = re.compile(rb"""\s([^\s=:"'<>/]+):Version\s*=\s*(["'])1\.0\2(?=[\s/>])""")
 _ISO_GAIN_MAP_HEADER = b"urn:iso:std:iso:ts:21496:-1\x00"
 
 
@@ -68,9 +70,9 @@ def _read_jpeg_metadata(
     content: bytes, marker: int, start: int, end: int, metadata: _JpegMetadata, *, primary: bool
 ) -> None:
     if marker == 0xE1 and content.startswith(_XMP_HEADER, start, end):
-        metadata.has_gain_map_marker |= (
-            content.find(_HDR_GAIN_MAP_NAMESPACE, start, end) != -1
-            and _HDR_GAIN_MAP_VERSION.search(content, start, end) is not None
+        prefixes = {match[1] for match in _HDR_GAIN_MAP_NAMESPACE.finditer(content, start, end)}
+        metadata.has_gain_map_marker |= any(
+            match[1] in prefixes for match in _HDR_GAIN_MAP_VERSION.finditer(content, start, end)
         )
     elif marker == 0xE2:
         if content.startswith(_ISO_GAIN_MAP_HEADER, start, end):
