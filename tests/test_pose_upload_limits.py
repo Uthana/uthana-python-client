@@ -88,6 +88,16 @@ async def test_truncated_jpeg_never_submits(poses: ItpModule) -> None:
     poses._client._graphql.assert_not_called()
 
 
+async def test_jpeg_with_multiple_pictures_never_submits(poses: ItpModule) -> None:
+    content = BytesIO()
+    first = Image.new("RGB", (8, 8), "orange")
+    second = Image.new("RGB", (8, 8), "blue")
+    first.save(content, format="MPO", save_all=True, append_images=[second])
+    with pytest.raises(ValueError, match="Export one frame"):
+        await poses.create_from_bytes("pose.jpg", content=content.getvalue())
+    poses._client._graphql.assert_not_called()
+
+
 @pytest.mark.parametrize("width", [5000, 5001])
 def test_pose_pixel_limit(width: int) -> None:
     content = BytesIO()
