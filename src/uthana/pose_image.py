@@ -48,6 +48,7 @@ def validate_pose_image(content: bytes) -> None:
         if width * height > MAX_POSE_IMAGE_PIXELS:
             raise ValueError(_PIXEL_LIMIT_ERROR)
 
+    # shortcut: All formats use the host application's Pillow decode policy.
     try:
         with Image.open(BytesIO(content), formats=_POSE_IMAGE_FORMATS) as image:
             if image.width * image.height > MAX_POSE_IMAGE_PIXELS:
@@ -58,7 +59,6 @@ def validate_pose_image(content: bytes) -> None:
             if image.format == "JPEG" and not content.endswith(b"\xff\xd9"):
                 raise ValueError(_FORMAT_ERROR)
             if image.format != "PNG":
-                # shortcut: Pillow checks decodability. The API decides whether to accept the image.
                 image.load()
                 return
             if not content.endswith(_PNG_END_CHUNK):

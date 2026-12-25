@@ -36,8 +36,9 @@ integrations share one implementation.
   PNG, JPEG, or WebP of at most 20 MiB and 20 megapixels before submitting a job.
   Call `uthana.validate_pose_image(content)` or await `uthana.validate_pose_image_async(content)`
   to run the same checks without a client.
-  JPEG preflight checks for an end marker and a successful Pillow decode. Pillow can tolerate
-  damaged scan data, and the Uthana API makes the final decision on accepting the image.
+  Preflight checks the container and uses the host application's Pillow decode settings,
+  including its policy for incomplete image data. The Uthana API makes the final decision on
+  accepting the image.
 - `motions.share(character_id, motion_id)` creates a **public** viewer link for people
   outside the organization. The owner already sees the motion at
   `https://uthana.com/app/play/<character_id>/<motion_id>` while logged in.
