@@ -127,6 +127,14 @@ async def test_jpeg_with_empty_scan_never_submits(poses: ItpModule) -> None:
     poses._client._graphql.assert_not_called()
 
 
+async def test_second_jpeg_after_incidental_marker_never_submits(poses: ItpModule) -> None:
+    image = b64decode(_IMAGES["jpeg"])
+    content = image + b"\x00\xff\xd8padding" + image
+    with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
+        await poses.create_from_bytes("pose.jpg", content=content)
+    poses._client._graphql.assert_not_called()
+
+
 @pytest.mark.parametrize("image_format", ["jpeg", "png"])
 async def test_complete_image_with_trailing_padding_submits(
     poses: ItpModule, image_format: str
@@ -284,5 +292,17 @@ async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
         )
         assert job == {"id": "job1", "status": "READY"}
         assert all(b'"request_id": "pose-01"' in request for request in requests)
+    finally:
+        client.close()
+
+
+async def test_pose_pool_timeout_is_preserved() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.PoolTimeout("no connection available", request=request)
+
+    client = Uthana("test-key", telemetry=False, transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(httpx.PoolTimeout, match="no connection available"):
+            await client.itp.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
     finally:
         client.close()

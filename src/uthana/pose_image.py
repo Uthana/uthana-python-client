@@ -17,21 +17,21 @@ _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
 
 
-def _jpeg_end(content: bytes, start: int = 0) -> int | None:
+def _jpeg_end(content: bytes, start: int, limit: int) -> int | None:
     # Walk past metadata and through each scan so the marker belongs to this picture.
     offset = start + 2
     is_in_scan = False
     has_scan_data = False
-    while offset < len(content):
+    while offset < limit:
         if is_in_scan:
-            next_marker = content.find(b"\xff", offset)
+            next_marker = content.find(b"\xff", offset, limit)
             has_scan_data |= next_marker > offset
             offset = next_marker
         if offset < 0 or content[offset] != 0xFF:
             return None
-        while offset < len(content) and content[offset] == 0xFF:
+        while offset < limit and content[offset] == 0xFF:
             offset += 1
-        if offset == len(content):
+        if offset == limit:
             return None
         marker = content[offset]
         offset += 1
@@ -44,10 +44,10 @@ def _jpeg_end(content: bytes, start: int = 0) -> int | None:
             return None
         if marker == 0x01:
             continue  # Standalone temporary marker.
-        if offset + 2 > len(content):
+        if offset + 2 > limit:
             return None
         length = int.from_bytes(content[offset : offset + 2], "big")
-        if length < 2 or offset + length > len(content):
+        if length < 2 or offset + length > limit:
             return None
         offset += length
         is_in_scan = marker == 0xDA
@@ -55,11 +55,18 @@ def _jpeg_end(content: bytes, start: int = 0) -> int | None:
 
 
 def _has_single_jpeg_image(content: bytes) -> bool:
-    end = _jpeg_end(content)
+    end = _jpeg_end(content, 0, len(content))
     if end is None:
         return False
     next_start = content.find(b"\xff\xd8", end)
-    return next_start == -1 or _jpeg_end(content, next_start) is None
+    while next_start != -1:
+        following_start = content.find(b"\xff\xd8", next_start + 2)
+        # Give each candidate a disjoint window so scanning padding stays linear.
+        limit = following_start if following_start != -1 else len(content)
+        if _jpeg_end(content, next_start, limit) is not None:
+            return False
+        next_start = following_start
+    return True
 
 
 def _has_valid_png_end(content: bytes) -> bool:
