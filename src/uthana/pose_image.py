@@ -10,6 +10,8 @@ MAX_POSE_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_POSE_IMAGE_PIXELS = 20_000_000
 _POSE_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
 _POSE_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2)
+# The zero-length IEND chunk has a fixed CRC, which Pillow's verify() skips.
+_PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 
 
 def validate_pose_image(content: bytes) -> None:
@@ -32,6 +34,8 @@ def validate_pose_image(content: bytes) -> None:
             if image.format != "PNG":
                 image.load()
                 return
+            if not content.endswith(_PNG_END_CHUNK):
+                raise OSError("Missing or invalid PNG end chunk")
             # PNG verification checks chunk integrity. Loading checks the pixel data.
             image.verify()
         with Image.open(BytesIO(content), formats=("PNG",)) as image:

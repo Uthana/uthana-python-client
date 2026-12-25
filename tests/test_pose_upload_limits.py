@@ -106,9 +106,10 @@ async def test_jpeg_with_multiple_pictures_never_submits(poses: ItpModule) -> No
     poses._client._graphql.assert_not_called()
 
 
-async def test_png_with_damaged_chunk_crc_never_submits(poses: ItpModule) -> None:
+@pytest.mark.parametrize("chunk", [b"IDAT", b"IEND"])
+async def test_png_with_damaged_chunk_crc_never_submits(poses: ItpModule, chunk: bytes) -> None:
     content = bytearray(b64decode(_IMAGES["png"]))
-    chunk_type = content.index(b"IDAT")
+    chunk_type = content.index(chunk)
     chunk_length = int.from_bytes(content[chunk_type - 4 : chunk_type], "big")
     content[chunk_type + 4 + chunk_length] ^= 1
     with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
