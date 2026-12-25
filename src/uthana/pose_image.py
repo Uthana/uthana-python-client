@@ -58,6 +58,7 @@ def validate_pose_image(content: bytes) -> None:
             if image.format == "JPEG" and not content.endswith(b"\xff\xd9"):
                 raise ValueError(_FORMAT_ERROR)
             if image.format != "PNG":
+                # shortcut: Pillow checks decodability. The API decides whether to accept the image.
                 image.load()
                 return
             if not content.endswith(_PNG_END_CHUNK):
