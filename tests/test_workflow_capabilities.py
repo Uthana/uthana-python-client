@@ -3,6 +3,7 @@
 """Public SDK workflows exercise shared HTTP transport with synthetic responses."""
 
 import json
+from base64 import b64decode
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -687,6 +688,9 @@ async def test_webm_upload_rejected_before_network(tmp_path, filename):
 
 @pytest.mark.asyncio
 async def test_pose_upload_snapshot(tmp_path: Path) -> None:
+    fixtures = Path(__file__).with_name("fixtures") / "pose-images.json"
+    image = b64decode(json.loads(fixtures.read_text())["webp"])
+
     def handler(request: httpx.Request) -> httpx.Response:
         operation, mapping, content, filename = multipart(request)
         assert operation["variables"] == {
@@ -696,12 +700,12 @@ async def test_pose_upload_snapshot(tmp_path: Path) -> None:
             "request_id": "sample",
         }
         assert mapping == {"0": ["variables.file"]}
-        assert (filename, content) == ("pose.webp", b"sample image")
+        assert (filename, content) == ("pose.webp", image)
         return httpx.Response(200, json={"data": {"create_image_to_pose": {"job": {"id": "job1"}}}})
 
     client = client_for(handler)
     path = tmp_path / "pose.webp"
-    path.write_bytes(b"sample image")
+    path.write_bytes(image)
     assert await client.itp.create(path, character_id="cTarget", request_id="sample") == {
         "id": "job1"
     }
