@@ -1,15 +1,15 @@
 """Preflight validation for Image-to-Pose uploads."""
 
-import asyncio
-from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
+from anyio import CapacityLimiter, to_thread
+from anyio.lowlevel import RunVar, checkpoint_if_cancelled
 from PIL import Image
 
 MAX_POSE_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_POSE_IMAGE_PIXELS = 20_000_000
 _POSE_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
-_POSE_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2)
+_POSE_IMAGE_LIMITER = RunVar[CapacityLimiter]("pose_image_limiter")
 # The zero-length IEND chunk has a fixed CRC, which Pillow's verify() skips.
 _PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 _PIXEL_LIMIT_ERROR = "Choose a pose image of at most 20 megapixels."
@@ -72,6 +72,9 @@ def validate_pose_image(content: bytes) -> None:
 
 async def validate_pose_image_async(content: bytes) -> None:
     """Run pose preflight without blocking the event loop or decoding unbounded parallel images."""
-    await asyncio.get_running_loop().run_in_executor(
-        _POSE_IMAGE_WORKERS, validate_pose_image, content
-    )
+    limiter = _POSE_IMAGE_LIMITER.get(None)
+    if limiter is None:
+        limiter = CapacityLimiter(2)
+        _POSE_IMAGE_LIMITER.set(limiter)
+    await to_thread.run_sync(validate_pose_image, content, limiter=limiter)
+    await checkpoint_if_cancelled()

@@ -1,15 +1,23 @@
+import asyncio
 import json
+import multiprocessing
 from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
-from threading import get_ident
+from threading import Barrier, get_ident
 from unittest.mock import AsyncMock, mock_open, patch
 
 import httpx
 import pytest
 from PIL import Image
 
-from uthana import MAX_POSE_IMAGE_BYTES, Uthana, pose_image, validate_pose_image
+from uthana import (
+    MAX_POSE_IMAGE_BYTES,
+    Uthana,
+    pose_image,
+    validate_pose_image,
+    validate_pose_image_async,
+)
 from uthana.modules.itp import ItpModule
 from uthana.types import UthanaError
 
@@ -129,6 +137,33 @@ async def test_pose_validation_runs_off_event_loop(
     monkeypatch.setattr(pose_image, "validate_pose_image", validate)
     await poses.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
     poses._client._graphql.assert_awaited_once()
+
+
+def _validate_in_child(content: bytes) -> None:
+    asyncio.run(validate_pose_image_async(content))
+
+
+@pytest.mark.skipif("fork" not in multiprocessing.get_all_start_methods(), reason="needs fork")
+def test_pose_validation_workers_are_available_after_fork() -> None:
+    content = b64decode(_IMAGES["png"])
+    both_workers = Barrier(2, timeout=5)
+
+    def wait_for_other_worker(_: bytes) -> None:
+        both_workers.wait()
+
+    async def start_workers() -> None:
+        await asyncio.gather(validate_pose_image_async(content), validate_pose_image_async(content))
+
+    with patch.object(pose_image, "validate_pose_image", wait_for_other_worker):
+        asyncio.run(start_workers())
+
+    worker = multiprocessing.get_context("fork").Process(target=_validate_in_child, args=(content,))
+    worker.start()
+    worker.join(5)
+    if worker.is_alive():
+        worker.terminate()
+        worker.join()
+    assert worker.exitcode == 0
 
 
 @pytest.mark.parametrize("width", [5000, 5001])
