@@ -4,18 +4,22 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import AsyncMock, mock_open, patch
 
+import httpx
 import pytest
 from PIL import Image
 
-from uthana import MAX_POSE_IMAGE_BYTES, pose_image, validate_pose_image
+from uthana import MAX_POSE_IMAGE_BYTES, Uthana, pose_image, validate_pose_image
 from uthana.modules.itp import ItpModule
+from uthana.types import UthanaError
 
 _IMAGES = json.loads(Path(__file__).with_name("fixtures").joinpath("pose-images.json").read_text())
 
 
 @pytest.fixture
 def poses() -> ItpModule:
-    return ItpModule(AsyncMock())
+    client = AsyncMock()
+    client._graphql.return_value = {"id": "job1"}
+    return ItpModule(client)
 
 
 @pytest.mark.asyncio
@@ -86,3 +90,73 @@ def test_pose_pixel_limit(width: int) -> None:
     else:
         with pytest.raises(ValueError, match="20 megapixels"):
             validate_pose_image(content.getvalue())
+
+
+@pytest.mark.parametrize(
+    ("filename", "motion_name", "expected"),
+    [
+        (" .png", None, "pose"),
+        ("a" * 201 + ".png", None, "pose"),
+        ("a" * 200 + ".png", None, "a" * 200),
+        (".png", None, ".png"),
+        (" .png", "My pose", "My pose"),
+        ("image.png", "", ""),
+    ],
+)
+async def test_pose_name_fallback(
+    poses: ItpModule, filename: str, motion_name: str | None, expected: str
+) -> None:
+    await poses.create_from_bytes(
+        filename, content=b64decode(_IMAGES["png"]), motion_name=motion_name
+    )
+    assert poses._client._graphql.await_args.args[1]["motion_name"] == expected
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        None,
+        {},
+        {"status": "READY"},
+        {"id": " "},
+    ],
+)
+async def test_unpollable_pose_response_is_uncertain(job: object) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": {"create_image_to_pose": {"job": job}}})
+
+    client = Uthana("test-key", telemetry=False, transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(UthanaError, match="no valid job ID") as failure:
+            await client.itp.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
+        assert failure.value.kind == "uncertain"
+    finally:
+        client.close()
+
+
+async def test_pose_timeout_is_uncertain_and_allows_explicit_replay() -> None:
+    requests: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request.content)
+        if len(requests) == 1:
+            raise httpx.ReadTimeout("response lost", request=request)
+        return httpx.Response(
+            200, json={"data": {"create_image_to_pose": {"job": {"id": "job1", "status": "READY"}}}}
+        )
+
+    client = Uthana("test-key", telemetry=False, transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(UthanaError, match="not confirmed") as failure:
+            await client.itp.create_from_bytes(
+                "pose.png", content=b64decode(_IMAGES["png"]), request_id="pose-01"
+            )
+        assert failure.value.kind == "uncertain"
+        assert len(requests) == 1
+        job = await client.itp.create_from_bytes(
+            "pose.png", content=b64decode(_IMAGES["png"]), request_id="pose-01"
+        )
+        assert job == {"id": "job1", "status": "READY"}
+        assert all(b'"request_id": "pose-01"' in request for request in requests)
+    finally:
+        client.close()
