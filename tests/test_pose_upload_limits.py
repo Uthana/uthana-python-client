@@ -241,6 +241,15 @@ async def test_cancelled_pose_validation_keeps_its_worker_until_finished(
     try:
         await asyncio.wait_for(started[b"first"].wait(), 5)
         await asyncio.wait_for(started[b"second"].wait(), 5)
+        with patch.object(
+            pose_image._POSE_IMAGE_WORKERS, "submit", wraps=pose_image._POSE_IMAGE_WORKERS.submit
+        ) as submit:
+            queued = asyncio.create_task(validate_pose_image_async(b"third"))
+            await asyncio.sleep(0)
+            queued.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await queued
+            submit.assert_not_called()
         tasks[0].cancel()
         with pytest.raises(asyncio.CancelledError):
             await tasks[0]
@@ -367,25 +376,25 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
 
 
 @pytest.mark.parametrize(
-    ("path", "error_type", "kind"),
+    ("path", "error_type", "has_data", "kind"),
     [
-        (None, None, "graphql"),
-        (["create_image_to_pose"], "PoseImageError", "graphql"),
-        (["create_image_to_pose"], None, "uncertain"),
-        (["create_image_to_pose", "job", "status"], None, "uncertain"),
+        (None, None, False, "graphql"),
+        (None, None, True, "uncertain"),
+        (["create_image_to_pose"], "PoseImageError", True, "graphql"),
+        (["create_image_to_pose"], None, True, "uncertain"),
+        (["create_image_to_pose", "job", "status"], None, True, "uncertain"),
     ],
 )
 async def test_pose_graphql_execution_errors(
-    path: list[str] | None, error_type: str | None, kind: str
+    path: list[str] | None, error_type: str | None, has_data: bool, kind: str
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "data": {"create_image_to_pose": None},
-                "errors": [{"message": "Pose error", "path": path, "type": error_type}],
-            },
-        )
+        body: dict[str, object] = {
+            "errors": [{"message": "Pose error", "path": path, "type": error_type}],
+        }
+        if has_data:
+            body["data"] = {"create_image_to_pose": None}
+        return httpx.Response(200, json=body)
 
     client = Uthana("test-key", telemetry=False, transport=httpx.MockTransport(handler))
     try:

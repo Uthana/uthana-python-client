@@ -20,15 +20,21 @@ def _has_unconfirmed_result(error: UthanaError) -> bool:
         return error.status_code >= 500
     if error.kind != "graphql" or error.response_data is None:
         return False
+    has_execution_data = "data" in error.response_data
     errors = error.response_data.get("errors")
-    return isinstance(errors, list) and any(
-        isinstance(item, dict)
-        and isinstance(path := item.get("path"), list)
-        and bool(path)
-        and path[0] == "create_image_to_pose"
-        and (len(path) > 1 or item.get("type") != "PoseImageError")
-        for item in errors
-    )
+    if not isinstance(errors, list):
+        return has_execution_data
+    for item in errors:
+        if not isinstance(item, dict):
+            if has_execution_data:
+                return True
+            continue
+        path = item.get("path")
+        is_pose_error = isinstance(path, list) and bool(path) and path[0] == "create_image_to_pose"
+        is_rejection = path == ["create_image_to_pose"] and item.get("type") == "PoseImageError"
+        if (has_execution_data or is_pose_error) and not is_rejection:
+            return True
+    return False
 
 
 class ItpModule(_BaseModule):

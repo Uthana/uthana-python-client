@@ -163,21 +163,41 @@ def _wait_for_pose_worker(content: bytes) -> None:
     _POSE_IMAGE_WORKERS.submit(validate_pose_image, content).result()
 
 
+async def _validate_pose_image_on_asyncio(
+    loop: asyncio.AbstractEventLoop, limiter: CapacityLimiter, content: bytes
+) -> None:
+    slot = object()
+    await limiter.acquire_on_behalf_of(slot)
+    try:
+        work = loop.run_in_executor(_POSE_IMAGE_WORKERS, validate_pose_image, content)
+    except BaseException:
+        limiter.release_on_behalf_of(slot)
+        raise
+
+    def release_slot(completed: asyncio.Future[None]) -> None:
+        limiter.release_on_behalf_of(slot)
+        if not completed.cancelled():
+            completed.exception()
+
+    work.add_done_callback(release_slot)
+    # Shielding keeps the admission slot with the work, even after caller cancellation.
+    await asyncio.shield(work)
+
+
 async def validate_pose_image_async(content: bytes) -> None:
     """Run pose preflight without blocking the event loop or decoding unbounded parallel images."""
+    limiter = _POSE_IMAGE_WAITERS.get(None)
+    if limiter is None:
+        limiter = CapacityLimiter(2)
+        _POSE_IMAGE_WAITERS.set(limiter)
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
     if loop is not None:
-        # The worker stays occupied even when the awaiting task is cancelled.
-        await loop.run_in_executor(_POSE_IMAGE_WORKERS, validate_pose_image, content)
+        await _validate_pose_image_on_asyncio(loop, limiter, content)
         return
 
     # Non-asyncio callers still use the same bounded pool for the actual decode.
-    limiter = _POSE_IMAGE_WAITERS.get(None)
-    if limiter is None:
-        limiter = CapacityLimiter(2)
-        _POSE_IMAGE_WAITERS.set(limiter)
     await to_thread.run_sync(_wait_for_pose_worker, content, limiter=limiter)
     await checkpoint_if_cancelled()
