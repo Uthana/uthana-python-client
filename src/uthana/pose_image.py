@@ -152,7 +152,7 @@ def _has_single_jpeg_image(content: bytes, *, is_animated: bool) -> bool:
             if not candidate.has_gain_map_marker or auxiliary_span != (next_start, offset):
                 return False
             auxiliary_span = None
-    return True
+    return auxiliary_span is None
 
 
 def _has_valid_png_end(content: bytes) -> bool:

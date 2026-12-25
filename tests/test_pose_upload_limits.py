@@ -126,12 +126,18 @@ async def test_ultra_hdr_jpeg_gain_map_counts_as_one_picture(poses: ItpModule) -
     assert poses._client._graphql.await_args.kwargs["upload"] == ("pose.jpg", content)
 
 
-async def test_jpeg_gain_map_must_match_declared_offset(poses: ItpModule) -> None:
+@pytest.mark.parametrize("variant", ["shifted", "truncated", "missing"])
+async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant: str) -> None:
     content = b64decode(_IMAGES["ultraHdrJpeg"])
     auxiliary = content.rindex(b"\xff\xd8")
-    shifted_gain_map = content[:auxiliary] + b"\x00" + content[auxiliary:]
+    if variant == "shifted":
+        content = content[:auxiliary] + b"\x00" + content[auxiliary:]
+    elif variant == "truncated":
+        content = content[:-8]
+    else:
+        content = content[:auxiliary]
     with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
-        await poses.create_from_bytes("pose.jpg", content=shifted_gain_map)
+        await poses.create_from_bytes("pose.jpg", content=content)
     poses._client._graphql.assert_not_called()
 
 
