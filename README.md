@@ -288,6 +288,17 @@ Looping uses the published stitching/looping price per generated output second;
 it is not a free trim. Inspect the resulting motion's duration and repeated
 playback before claiming a seamless loop.
 
+## Mirror a motion
+
+Save a left-to-right mirrored copy of a motion as a new motion. The source is kept.
+
+```python
+mirrored = await uthana_client.motions.mirror(motion_id, name="Left-handed swing")
+print(mirrored["id"])
+```
+
+Mirroring swaps left and right, so a right-handed action becomes left-handed. The copy has the same length and frame rate as the source and is charged per second of output. Omit `name` to use the source name followed by `(mirrored)`. The default timeouts match looping. Use `mirror_sync` outside async code.
+
 ## Stitch motions
 
 ### Simple join
