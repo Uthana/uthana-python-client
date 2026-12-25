@@ -1,6 +1,7 @@
 import asyncio
 import json
 import multiprocessing
+import struct
 from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
@@ -129,7 +130,13 @@ async def test_jpeg_with_empty_scan_never_submits(poses: ItpModule) -> None:
 
 async def test_second_jpeg_after_incidental_marker_never_submits(poses: ItpModule) -> None:
     image = b64decode(_IMAGES["jpeg"])
-    content = image + b"\x00\xff\xd8padding" + image
+    thumbnail = image[:-8]
+    # EXIF IFD1 points to an incomplete thumbnail inside the complete second picture.
+    tiff = b"II" + struct.pack("<HIHIH", 42, 8, 0, 14, 2)
+    tiff += struct.pack("<HHIIHHIII", 0x0201, 4, 1, 44, 0x0202, 4, 1, len(thumbnail), 0)
+    exif = b"Exif\x00\x00" + tiff + thumbnail
+    second = image[:2] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + image[2:]
+    content = image + b"\x00\xff\xd8padding" + second
     with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
         await poses.create_from_bytes("pose.jpg", content=content)
     poses._client._graphql.assert_not_called()
@@ -296,13 +303,16 @@ async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
         client.close()
 
 
-async def test_pose_pool_timeout_is_preserved() -> None:
+@pytest.mark.parametrize(
+    "error_type", [httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError]
+)
+async def test_pose_connection_failure_is_preserved(error_type: type[httpx.TransportError]) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.PoolTimeout("no connection available", request=request)
+        raise error_type("no connection available", request=request)
 
     client = Uthana("test-key", telemetry=False, transport=httpx.MockTransport(handler))
     try:
-        with pytest.raises(httpx.PoolTimeout, match="no connection available"):
+        with pytest.raises(error_type, match="no connection available"):
             await client.itp.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
     finally:
         client.close()

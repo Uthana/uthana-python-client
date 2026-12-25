@@ -80,7 +80,7 @@ class ItpModule(_BaseModule):
                 path="create_image_to_pose.job",
                 return_type=Job,
             )
-        except httpx.PoolTimeout:
+        except (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError):
             raise
         except (httpx.TransportError, httpx.DecodingError, UthanaError) as error:
             if isinstance(error, UthanaError) and (error.kind != "http" or error.status_code < 500):

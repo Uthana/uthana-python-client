@@ -17,55 +17,57 @@ _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
 
 
-def _jpeg_end(content: bytes, start: int, limit: int) -> int | None:
+def _read_jpeg_picture(content: bytes, start: int) -> tuple[int, bool]:
     # Walk past metadata and through each scan so the marker belongs to this picture.
     offset = start + 2
     is_in_scan = False
     has_scan_data = False
-    while offset < limit:
+    while offset < len(content):
         if is_in_scan:
-            next_marker = content.find(b"\xff", offset, limit)
+            next_marker = content.find(b"\xff", offset)
+            if next_marker == -1:
+                return len(content), False
             has_scan_data |= next_marker > offset
             offset = next_marker
-        if offset < 0 or content[offset] != 0xFF:
-            return None
-        while offset < limit and content[offset] == 0xFF:
+        if content[offset] != 0xFF:
+            return offset, False
+        marker_start = offset
+        while offset < len(content) and content[offset] == 0xFF:
             offset += 1
-        if offset == limit:
-            return None
+        if offset == len(content):
+            return offset, False
         marker = content[offset]
         offset += 1
         if is_in_scan and (marker == 0x00 or 0xD0 <= marker <= 0xD7):
             has_scan_data |= marker == 0x00
             continue  # Escaped scan data or a restart marker.
         if marker == 0xD9:
-            return offset if has_scan_data else None
-        if marker in (0x00, 0xD8):
-            return None
+            return offset, has_scan_data
+        if marker == 0xD8:
+            return marker_start, False
+        if marker == 0x00:
+            return offset, False
         if marker == 0x01:
             continue  # Standalone temporary marker.
-        if offset + 2 > limit:
-            return None
+        if offset + 2 > len(content):
+            return offset, False
         length = int.from_bytes(content[offset : offset + 2], "big")
-        if length < 2 or offset + length > limit:
-            return None
+        if length < 2 or offset + length > len(content):
+            return offset, False
         offset += length
         is_in_scan = marker == 0xDA
-    return None
+    return offset, False
 
 
 def _has_single_jpeg_image(content: bytes) -> bool:
-    end = _jpeg_end(content, 0, len(content))
-    if end is None:
+    offset, is_complete = _read_jpeg_picture(content, 0)
+    if not is_complete:
         return False
-    next_start = content.find(b"\xff\xd8", end)
-    while next_start != -1:
-        following_start = content.find(b"\xff\xd8", next_start + 2)
-        # Give each candidate a disjoint window so scanning padding stays linear.
-        limit = following_start if following_start != -1 else len(content)
-        if _jpeg_end(content, next_start, limit) is not None:
+    while (next_start := content.find(b"\xff\xd8", offset)) != -1:
+        # Resume past parsed segments, including any embedded thumbnails.
+        offset, is_complete = _read_jpeg_picture(content, next_start)
+        if is_complete:
             return False
-        next_start = following_start
     return True
 
 
