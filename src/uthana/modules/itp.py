@@ -15,6 +15,21 @@ from ._base import _BaseModule
 MAX_MOTION_NAME_CHARACTERS = 200
 
 
+def _has_unconfirmed_result(error: UthanaError) -> bool:
+    if error.kind == "http":
+        return error.status_code >= 500
+    if error.kind != "graphql" or error.response_data is None:
+        return False
+    errors = error.response_data.get("errors")
+    return isinstance(errors, list) and any(
+        isinstance(item, dict)
+        and isinstance(path := item.get("path"), list)
+        and len(path) > 1
+        and path[0] == "create_image_to_pose"
+        for item in errors
+    )
+
+
 class ItpModule(_BaseModule):
     async def create(
         self,
@@ -83,7 +98,7 @@ class ItpModule(_BaseModule):
         except (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError):
             raise
         except (httpx.TransportError, httpx.DecodingError, UthanaError) as error:
-            if isinstance(error, UthanaError) and (error.kind != "http" or error.status_code < 500):
+            if isinstance(error, UthanaError) and not _has_unconfirmed_result(error):
                 raise
             raise UthanaError(
                 502,

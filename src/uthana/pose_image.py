@@ -21,6 +21,7 @@ def _read_jpeg_picture(content: bytes, start: int) -> tuple[int, bool]:
     # Walk past metadata and through each scan so the marker belongs to this picture.
     offset = start + 2
     is_in_scan = False
+    has_frame = False
     has_scan_data = False
     while offset < len(content):
         if is_in_scan:
@@ -53,6 +54,14 @@ def _read_jpeg_picture(content: bytes, start: int) -> tuple[int, bool]:
             return offset, False
         length = int.from_bytes(content[offset : offset + 2], "big")
         if length < 2 or offset + length > len(content):
+            return offset, False
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            if length < 11 or length != 8 + 3 * content[offset + 7]:
+                return offset, False
+            has_frame = True
+        if marker == 0xDA and (
+            not has_frame or length < 8 or length != 6 + 2 * content[offset + 2]
+        ):
             return offset, False
         offset += length
         is_in_scan = marker == 0xDA

@@ -152,6 +152,13 @@ async def test_complete_image_with_trailing_padding_submits(
     assert poses._client._graphql.await_args.kwargs["upload"] == (filename, content)
 
 
+async def test_jpeg_with_frameless_trailing_scan_submits(poses: ItpModule) -> None:
+    image = b64decode(_IMAGES["jpeg"])
+    content = image + b"\xff\xd8" + image[image.index(b"\xff\xda") :]
+    await poses.create_from_bytes("pose.jpg", content=content)
+    assert poses._client._graphql.await_args.kwargs["upload"] == ("pose.jpg", content)
+
+
 @pytest.mark.parametrize("chunk", [b"IDAT", b"IEND"])
 async def test_png_with_damaged_chunk_crc_never_submits(poses: ItpModule, chunk: bytes) -> None:
     content = bytearray(b64decode(_IMAGES["png"]))
@@ -314,5 +321,25 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
     try:
         with pytest.raises(error_type, match="no connection available"):
             await client.itp.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("fields", [[], ["job", "status"]])
+async def test_pose_graphql_result_field_error_is_uncertain(fields: list[str]) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": {"create_image_to_pose": None},
+                "errors": [{"message": "Pose error", "path": ["create_image_to_pose", *fields]}],
+            },
+        )
+
+    client = Uthana("test-key", telemetry=False, transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(UthanaError) as failure:
+            await client.itp.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
+        assert failure.value.kind == ("uncertain" if fields else "graphql")
     finally:
         client.close()
