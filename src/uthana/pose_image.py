@@ -201,6 +201,8 @@ def _has_single_jpeg_image(content: bytes, *, is_animated: bool) -> bool:
     offset, is_complete = _read_jpeg_picture(content, 0, primary)
     if not is_complete:
         return False
+    # Ultra HDR storage includes MPF. Match its entries to complete JPEGs.
+    # https://developer.android.com/media/platform/hdr-image-format#mpf_storage_of_the_gain_map
     mpf = primary.mpf if primary.has_xmp_gain_map or primary.has_iso_gain_map else None
     if mpf and mpf[0] != offset:
         return False

@@ -172,6 +172,7 @@ def test_iso_gain_map_metadata_requires_the_declared_channel_lengths(
         "missing",
         "namespace_only",
         "undeclared_gain_map",
+        "missing_index",
         "short_primary",
         "extra_image",
         "mixed_signals",
@@ -193,6 +194,8 @@ async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant:
             content[:auxiliary].replace(b'Item:Semantic="GainMap"', b'Item:Semantic="Unknown"', 1)
             + content[auxiliary:]
         )
+    elif variant == "missing_index":
+        content = content.replace(b"MPF\x00", b"JUNK", 1)
     elif variant == "short_primary":
         tiff = content.index(b"MPF\x00") + 4
         mp_entry = content.index(b"\x02\xb0", tiff)
