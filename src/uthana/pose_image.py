@@ -12,6 +12,28 @@ _POSE_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
 _POSE_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2)
 # The zero-length IEND chunk has a fixed CRC, which Pillow's verify() skips.
 _PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
+_PIXEL_LIMIT_ERROR = "Choose a pose image of at most 20 megapixels."
+_ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or WebP."
+_FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
+
+
+def _webp_dimensions(content: bytes) -> tuple[int, int]:
+    # Read the first RIFF chunk. Pillow creates the decode canvas as part of Image.open().
+    chunk = content[12:16]
+    if chunk == b"VP8X" and len(content) >= 30:
+        if content[20] & 0x02:
+            raise ValueError(_ANIMATION_ERROR)
+        width = int.from_bytes(content[24:27], "little") + 1
+        height = int.from_bytes(content[27:30], "little") + 1
+        return width, height
+    if chunk == b"VP8L" and len(content) >= 25 and content[20] == 0x2F:
+        dimensions = int.from_bytes(content[21:25], "little")
+        return (dimensions & 0x3FFF) + 1, ((dimensions >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8 " and len(content) >= 30 and content[23:26] == b"\x9d\x01\x2a":
+        width = int.from_bytes(content[26:28], "little") & 0x3FFF
+        height = int.from_bytes(content[28:30], "little") & 0x3FFF
+        return width, height
+    raise ValueError(_FORMAT_ERROR)
 
 
 def validate_pose_image(content: bytes) -> None:
@@ -21,16 +43,18 @@ def validate_pose_image(content: bytes) -> None:
     if not content or len(content) > MAX_POSE_IMAGE_BYTES:
         raise ValueError("Choose a nonempty pose image of at most 20 MiB.")
 
-    size_message = "Choose a pose image of at most 20 megapixels."
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        width, height = _webp_dimensions(content)
+        if width * height > MAX_POSE_IMAGE_PIXELS:
+            raise ValueError(_PIXEL_LIMIT_ERROR)
+
     try:
         with Image.open(BytesIO(content), formats=_POSE_IMAGE_FORMATS) as image:
             if image.width * image.height > MAX_POSE_IMAGE_PIXELS:
-                raise ValueError(size_message)
+                raise ValueError(_PIXEL_LIMIT_ERROR)
             is_animated = getattr(image, "is_animated", False)
             if is_animated or image.get_format_mimetype() == "image/apng":
-                raise ValueError(
-                    "Choose a still pose image. Export one frame as PNG, JPEG, or WebP."
-                )
+                raise ValueError(_ANIMATION_ERROR)
             if image.format != "PNG":
                 image.load()
                 return
@@ -41,9 +65,9 @@ def validate_pose_image(content: bytes) -> None:
         with Image.open(BytesIO(content), formats=("PNG",)) as image:
             image.load()
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
-        raise ValueError(size_message) from None
+        raise ValueError(_PIXEL_LIMIT_ERROR) from None
     except (OSError, SyntaxError):
-        raise ValueError("Choose a readable PNG, JPEG, or WebP pose image.") from None
+        raise ValueError(_FORMAT_ERROR) from None
 
 
 async def validate_pose_image_async(content: bytes) -> None:

@@ -142,6 +142,15 @@ def test_pose_pixel_limit(width: int) -> None:
             validate_pose_image(content.getvalue())
 
 
+def test_oversized_webp_is_rejected_before_opening_decoder() -> None:
+    content = BytesIO()
+    Image.new("RGB", (5001, 4000)).save(content, format="WEBP", lossless=True)
+    with patch.object(Image, "open", wraps=Image.open) as open_image:
+        with pytest.raises(ValueError, match="20 megapixels"):
+            validate_pose_image(content.getvalue())
+    open_image.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("filename", "motion_name", "expected"),
     [
