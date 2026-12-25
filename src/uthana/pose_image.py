@@ -25,6 +25,8 @@ _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
 _XMP_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
 _HDR_GAIN_MAP_VERSION = "{http://ns.adobe.com/hdr-gain-map/1.0/}Version"
+_XMP_CONTAINER_NAMESPACE = "{http://ns.google.com/photos/1.0/container/}"
+_XMP_SEMANTIC = "{http://ns.google.com/photos/1.0/container/item/}Semantic"
 _ISO_GAIN_MAP_HEADER = b"urn:iso:std:iso:ts:21496:-1\x00"
 
 
@@ -77,8 +79,8 @@ def _read_jpeg_metadata(
     content: bytes, marker: int, start: int, end: int, metadata: _JpegMetadata, *, primary: bool
 ) -> None:
     if marker == 0xE1 and content.startswith(_XMP_HEADER, start, end):
-        metadata.has_xmp_gain_map |= _has_xmp_gain_map_version(
-            content[start + len(_XMP_HEADER) : end]
+        metadata.has_xmp_gain_map |= _has_xmp_gain_map_metadata(
+            content[start + len(_XMP_HEADER) : end], primary=primary
         )
     elif marker == 0xE2:
         if content.startswith(_ISO_GAIN_MAP_HEADER, start, end):
@@ -108,7 +110,7 @@ def _has_iso_gain_map_metadata(content: bytes, start: int, end: int, *, primary:
     )
 
 
-def _has_xmp_gain_map_version(packet: bytes) -> bool:
+def _has_xmp_gain_map_metadata(packet: bytes, *, primary: bool) -> bool:
     try:
         text = packet.decode("utf-8")
         if "<!DOCTYPE" in text:
@@ -116,10 +118,17 @@ def _has_xmp_gain_map_version(packet: bytes) -> bool:
         root = ElementTree.fromstring(text)
     except (ElementTree.ParseError, UnicodeDecodeError):
         return False
-    return any(
+    has_version = any(
         element.get(_HDR_GAIN_MAP_VERSION, "").strip() == "1.0"
         or (element.tag == _HDR_GAIN_MAP_VERSION and (element.text or "").strip() == "1.0")
         for element in root.iter()
+    )
+    if not has_version or not primary:
+        return has_version
+    return any(
+        (item.get(_XMP_SEMANTIC) or item.findtext(_XMP_SEMANTIC) or "").strip() == "GainMap"
+        for directory in root.iter(f"{_XMP_CONTAINER_NAMESPACE}Directory")
+        for item in directory.iter(f"{_XMP_CONTAINER_NAMESPACE}Item")
     )
 
 

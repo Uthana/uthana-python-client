@@ -171,6 +171,7 @@ def test_iso_gain_map_metadata_requires_the_declared_channel_lengths(
         "truncated",
         "missing",
         "namespace_only",
+        "undeclared_gain_map",
         "short_primary",
         "extra_image",
         "mixed_signals",
@@ -186,6 +187,11 @@ async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant:
     elif variant == "namespace_only":
         content = content[:auxiliary] + content[auxiliary:].replace(
             b'hdrgm:Version="1.0"', b'hdrgm:Unknown="1.0"', 1
+        )
+    elif variant == "undeclared_gain_map":
+        content = (
+            content[:auxiliary].replace(b'Item:Semantic="GainMap"', b'Item:Semantic="Unknown"', 1)
+            + content[auxiliary:]
         )
     elif variant == "short_primary":
         tiff = content.index(b"MPF\x00") + 4
