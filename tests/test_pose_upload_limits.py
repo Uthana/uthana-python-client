@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, mock_open, patch
 
 import httpx
 import pytest
+import trio
 from PIL import Image, ImageFile
 
 from uthana import (
@@ -20,7 +21,7 @@ from uthana import (
     validate_pose_image_async,
 )
 from uthana.modules.itp import ItpModule
-from uthana.types import UthanaError
+from uthana.types import Job, UthanaError
 
 _IMAGES = json.loads(Path(__file__).with_name("fixtures").joinpath("pose-images.json").read_text())
 
@@ -181,6 +182,16 @@ async def test_pose_validation_runs_off_event_loop(
 
     monkeypatch.setattr(pose_image, "validate_pose_image", validate)
     await poses.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
+    poses._client._graphql.assert_awaited_once()
+
+
+def test_pose_upload_supports_trio(poses: ItpModule) -> None:
+    content = b64decode(_IMAGES["png"])
+
+    async def upload() -> Job:
+        return await poses.create_from_bytes("pose.png", content=content)
+
+    assert trio.run(upload) == {"id": "job1"}
     poses._client._graphql.assert_awaited_once()
 
 

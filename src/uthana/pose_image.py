@@ -5,12 +5,15 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
+from anyio import CapacityLimiter, to_thread
+from anyio.lowlevel import RunVar, checkpoint_if_cancelled
 from PIL import Image
 
 MAX_POSE_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_POSE_IMAGE_PIXELS = 20_000_000
 _POSE_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
 _POSE_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2)
+_POSE_IMAGE_WAITERS = RunVar[CapacityLimiter]("pose_image_waiters")
 # The zero-length IEND chunk has a fixed CRC, which Pillow's verify() skips.
 _PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 _PIXEL_LIMIT_ERROR = "Choose a pose image of at most 20 megapixels."
@@ -156,9 +159,25 @@ def validate_pose_image(content: bytes) -> None:
         raise ValueError(_FORMAT_ERROR) from None
 
 
+def _wait_for_pose_worker(content: bytes) -> None:
+    _POSE_IMAGE_WORKERS.submit(validate_pose_image, content).result()
+
+
 async def validate_pose_image_async(content: bytes) -> None:
     """Run pose preflight without blocking the event loop or decoding unbounded parallel images."""
-    # Running jobs hold their worker until completion, even when the awaiting task is cancelled.
-    await asyncio.get_running_loop().run_in_executor(
-        _POSE_IMAGE_WORKERS, validate_pose_image, content
-    )
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if loop is not None:
+        # The worker stays occupied even when the awaiting task is cancelled.
+        await loop.run_in_executor(_POSE_IMAGE_WORKERS, validate_pose_image, content)
+        return
+
+    # Non-asyncio callers still use the same bounded pool for the actual decode.
+    limiter = _POSE_IMAGE_WAITERS.get(None)
+    if limiter is None:
+        limiter = CapacityLimiter(2)
+        _POSE_IMAGE_WAITERS.set(limiter)
+    await to_thread.run_sync(_wait_for_pose_worker, content, limiter=limiter)
+    await checkpoint_if_cancelled()
