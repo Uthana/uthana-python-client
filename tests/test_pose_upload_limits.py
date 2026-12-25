@@ -5,7 +5,7 @@ import struct
 from base64 import b64decode
 from io import BytesIO
 from pathlib import Path
-from threading import Barrier, get_ident
+from threading import Barrier, Event, get_ident
 from unittest.mock import AsyncMock, mock_open, patch
 
 import httpx
@@ -211,6 +211,36 @@ def test_pose_validation_workers_are_available_after_fork() -> None:
     assert worker.exitcode == 0
 
 
+async def test_cancelled_pose_validation_keeps_its_worker_until_finished(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop = asyncio.get_running_loop()
+    started = {content: asyncio.Event() for content in (b"first", b"second", b"third")}
+    release = Event()
+
+    def validate(content: bytes) -> None:
+        loop.call_soon_threadsafe(started[content].set)
+        if content != b"third":
+            assert release.wait(5)
+
+    monkeypatch.setattr(pose_image, "validate_pose_image", validate)
+    tasks = [
+        asyncio.create_task(validate_pose_image_async(content)) for content in (b"first", b"second")
+    ]
+    try:
+        await asyncio.wait_for(started[b"first"].wait(), 5)
+        await asyncio.wait_for(started[b"second"].wait(), 5)
+        tasks[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tasks[0]
+        tasks.append(asyncio.create_task(validate_pose_image_async(b"third")))
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(started[b"third"].wait(), 0.1)
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 @pytest.mark.parametrize("width", [5000, 5001])
 def test_pose_pixel_limit(width: int) -> None:
     content = BytesIO()
@@ -325,14 +355,24 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
         client.close()
 
 
-@pytest.mark.parametrize("fields", [[], ["job", "status"]])
-async def test_pose_graphql_result_field_error_is_uncertain(fields: list[str]) -> None:
+@pytest.mark.parametrize(
+    ("path", "error_type", "kind"),
+    [
+        (None, None, "graphql"),
+        (["create_image_to_pose"], "PoseImageError", "graphql"),
+        (["create_image_to_pose"], None, "uncertain"),
+        (["create_image_to_pose", "job", "status"], None, "uncertain"),
+    ],
+)
+async def test_pose_graphql_execution_errors(
+    path: list[str] | None, error_type: str | None, kind: str
+) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             json={
                 "data": {"create_image_to_pose": None},
-                "errors": [{"message": "Pose error", "path": ["create_image_to_pose", *fields]}],
+                "errors": [{"message": "Pose error", "path": path, "type": error_type}],
             },
         )
 
@@ -340,6 +380,6 @@ async def test_pose_graphql_result_field_error_is_uncertain(fields: list[str]) -
     try:
         with pytest.raises(UthanaError) as failure:
             await client.itp.create_from_bytes("pose.png", content=b64decode(_IMAGES["png"]))
-        assert failure.value.kind == ("uncertain" if fields else "graphql")
+        assert failure.value.kind == kind
     finally:
         client.close()

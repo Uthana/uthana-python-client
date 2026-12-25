@@ -1,20 +1,30 @@
 """Preflight validation for Image-to-Pose uploads."""
 
+import asyncio
+import os
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
-from anyio import CapacityLimiter, to_thread
-from anyio.lowlevel import RunVar, checkpoint_if_cancelled
 from PIL import Image
 
 MAX_POSE_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_POSE_IMAGE_PIXELS = 20_000_000
 _POSE_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
-_POSE_IMAGE_LIMITER = RunVar[CapacityLimiter]("pose_image_limiter")
+_POSE_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2)
 # The zero-length IEND chunk has a fixed CRC, which Pillow's verify() skips.
 _PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 _PIXEL_LIMIT_ERROR = "Choose a pose image of at most 20 megapixels."
 _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or WebP."
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
+
+
+def _reset_pose_workers_after_fork() -> None:
+    global _POSE_IMAGE_WORKERS
+    _POSE_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_pose_workers_after_fork)
 
 
 def _read_jpeg_picture(content: bytes, start: int) -> tuple[int, bool]:
@@ -148,9 +158,7 @@ def validate_pose_image(content: bytes) -> None:
 
 async def validate_pose_image_async(content: bytes) -> None:
     """Run pose preflight without blocking the event loop or decoding unbounded parallel images."""
-    limiter = _POSE_IMAGE_LIMITER.get(None)
-    if limiter is None:
-        limiter = CapacityLimiter(2)
-        _POSE_IMAGE_LIMITER.set(limiter)
-    await to_thread.run_sync(validate_pose_image, content, limiter=limiter)
-    await checkpoint_if_cancelled()
+    # Running jobs hold their worker until completion, even when the awaiting task is cancelled.
+    await asyncio.get_running_loop().run_in_executor(
+        _POSE_IMAGE_WORKERS, validate_pose_image, content
+    )

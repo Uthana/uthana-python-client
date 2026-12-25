@@ -24,8 +24,9 @@ def _has_unconfirmed_result(error: UthanaError) -> bool:
     return isinstance(errors, list) and any(
         isinstance(item, dict)
         and isinstance(path := item.get("path"), list)
-        and len(path) > 1
+        and bool(path)
         and path[0] == "create_image_to_pose"
+        and (len(path) > 1 or item.get("type") != "PoseImageError")
         for item in errors
     )
 
