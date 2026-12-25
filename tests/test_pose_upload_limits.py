@@ -193,15 +193,21 @@ async def test_unpollable_pose_response_is_uncertain(job: object) -> None:
         client.close()
 
 
-@pytest.mark.parametrize("server_status", [None, 502])
-async def test_pose_unknown_outcome_allows_explicit_replay(server_status: int | None) -> None:
+@pytest.mark.parametrize("fault", ["timeout", "bad_gateway", "invalid_gzip"])
+async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
     requests: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request.content)
         if len(requests) == 1:
-            if server_status is not None:
-                return httpx.Response(server_status, text="Upstream response was lost")
+            if fault == "bad_gateway":
+                return httpx.Response(502, text="Upstream response was lost")
+            if fault == "invalid_gzip":
+                return httpx.Response(
+                    200,
+                    headers={"Content-Encoding": "gzip"},
+                    stream=httpx.ByteStream(b"invalid compressed response"),
+                )
             raise httpx.ReadTimeout("response lost", request=request)
         return httpx.Response(
             200, json={"data": {"create_image_to_pose": {"job": {"id": "job1", "status": "READY"}}}}
