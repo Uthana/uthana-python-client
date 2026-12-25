@@ -152,7 +152,16 @@ def test_ultra_hdr_preflight_checks_only_gain_map_structure() -> None:
 
 
 @pytest.mark.parametrize(
-    "variant", ["shifted", "truncated", "missing", "namespace_only", "short_primary", "extra_image"]
+    "variant",
+    [
+        "shifted",
+        "truncated",
+        "missing",
+        "namespace_only",
+        "short_primary",
+        "extra_image",
+        "mixed_signals",
+    ],
 )
 async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant: str) -> None:
     content = b64decode(_IMAGES["ultraHdrJpeg"])
@@ -175,6 +184,13 @@ async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant:
         tiff = content.index(b"MPF\x00") + 4
         count = content.index(b"\x01\xb0", tiff) + 8
         content = content[:count] + struct.pack("<I", 3) + content[count + 4 :]
+    elif variant == "mixed_signals":
+        primary_xmp = content.index(b"http://ns.adobe.com/xap/1.0/\x00")
+        iso_marker = b"urn:iso:std:iso:ts:21496:-1\x00\x00\x00\x00\x00"
+        changed = bytearray(content)
+        changed[primary_xmp - 3] = 0xE2
+        changed[primary_xmp : primary_xmp + len(iso_marker)] = iso_marker
+        content = bytes(changed)
     else:
         content = content[:auxiliary]
     with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):

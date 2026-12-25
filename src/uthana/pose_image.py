@@ -30,7 +30,8 @@ _ISO_GAIN_MAP_HEADER = b"urn:iso:std:iso:ts:21496:-1\x00"
 
 @dataclass
 class _JpegMetadata:
-    has_gain_map_marker: bool = False
+    has_xmp_gain_map: bool = False
+    has_iso_gain_map: bool = False
     mpf: tuple[int, int, int] | None = None
 
 
@@ -76,7 +77,7 @@ def _read_jpeg_metadata(
     content: bytes, marker: int, start: int, end: int, metadata: _JpegMetadata, *, primary: bool
 ) -> None:
     if marker == 0xE1 and content.startswith(_XMP_HEADER, start, end):
-        metadata.has_gain_map_marker |= _has_xmp_gain_map_version(
+        metadata.has_xmp_gain_map |= _has_xmp_gain_map_version(
             content[start + len(_XMP_HEADER) : end]
         )
     elif marker == 0xE2:
@@ -84,7 +85,7 @@ def _read_jpeg_metadata(
             # ISO 21496-1 has a four-byte version header and at least 33 more bytes on the gain map.
             version = start + len(_ISO_GAIN_MAP_HEADER)
             minimum_metadata_bytes = 4 if primary else 37
-            metadata.has_gain_map_marker |= (
+            metadata.has_iso_gain_map |= (
                 end - version >= minimum_metadata_bytes
                 and content.startswith(b"\x00\x00", version, end)
             )
@@ -176,7 +177,7 @@ def _has_single_jpeg_image(content: bytes, *, is_animated: bool) -> bool:
     offset, is_complete = _read_jpeg_picture(content, 0, primary)
     if not is_complete:
         return False
-    mpf = primary.mpf if primary.has_gain_map_marker else None
+    mpf = primary.mpf if primary.has_xmp_gain_map or primary.has_iso_gain_map else None
     if mpf and mpf[0] != offset:
         return False
     if is_animated and mpf is None:
@@ -186,7 +187,10 @@ def _has_single_jpeg_image(content: bytes, *, is_animated: bool) -> bool:
         candidate = _JpegMetadata()
         offset, is_complete = _read_jpeg_picture(content, next_start, candidate)
         if is_complete:
-            if not candidate.has_gain_map_marker or mpf is None or mpf[1:] != (next_start, offset):
+            matches_gain_map_format = (primary.has_xmp_gain_map and candidate.has_xmp_gain_map) or (
+                primary.has_iso_gain_map and candidate.has_iso_gain_map
+            )
+            if not matches_gain_map_format or mpf is None or mpf[1:] != (next_start, offset):
                 return False
             # Pose inference uses the primary pixels. Check the gain map's container only.
             mpf = None
