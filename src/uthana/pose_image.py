@@ -82,15 +82,30 @@ def _read_jpeg_metadata(
         )
     elif marker == 0xE2:
         if content.startswith(_ISO_GAIN_MAP_HEADER, start, end):
-            # ISO 21496-1 has a four-byte version header and at least 33 more bytes on the gain map.
-            version = start + len(_ISO_GAIN_MAP_HEADER)
-            minimum_metadata_bytes = 4 if primary else 37
-            metadata.has_iso_gain_map |= (
-                end - version >= minimum_metadata_bytes
-                and content.startswith(b"\x00\x00", version, end)
+            metadata.has_iso_gain_map |= _has_iso_gain_map_metadata(
+                content, start + len(_ISO_GAIN_MAP_HEADER), end, primary=primary
             )
         elif content.startswith(b"MPF\x00", start, end):
             metadata.mpf = _mpf_image_spans(content, start + 4, end)
+
+
+def _has_iso_gain_map_metadata(content: bytes, start: int, end: int, *, primary: bool) -> bool:
+    # The primary stores only the minimum and writer versions.
+    if end - start < 4 or not content.startswith(b"\x00\x00", start, end):
+        return False
+    if primary:
+        return True
+    values = start + 5
+    if values > end:
+        return False
+    flags = content[start + 4]
+    channels = 3 if flags & 0x80 else 1
+    fractions = 2 + 5 * channels  # Two headroom values and five values per channel.
+    if flags & 0x08:  # Legacy representation with one shared denominator.
+        return end - values >= 4 + fractions * 4 and unpack_from(">I", content, values)[0] != 0
+    return end - values >= fractions * 8 and all(
+        unpack_from(">I", content, values + 8 * index + 4)[0] != 0 for index in range(fractions)
+    )
 
 
 def _has_xmp_gain_map_version(packet: bytes) -> bool:

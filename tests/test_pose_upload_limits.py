@@ -151,6 +151,19 @@ def test_ultra_hdr_preflight_checks_only_gain_map_structure() -> None:
     validate_pose_image(bytes(content))
 
 
+@pytest.mark.parametrize(("flags", "fractions"), [(0, 7), (0x80, 17), (0x88, 17)])
+def test_iso_gain_map_metadata_requires_the_declared_channel_lengths(
+    flags: int, fractions: int
+) -> None:
+    if flags & 0x08:
+        values = struct.pack(">I", 1) * (1 + fractions)
+    else:
+        values = struct.pack(">II", 1, 1) * fractions
+    metadata = b"\x00\x00\x00\x00" + bytes([flags]) + values
+    assert pose_image._has_iso_gain_map_metadata(metadata, 0, len(metadata), primary=False)
+    assert not pose_image._has_iso_gain_map_metadata(metadata, 0, len(metadata) - 1, primary=False)
+
+
 @pytest.mark.parametrize(
     "variant",
     [
