@@ -137,7 +137,7 @@ def test_ultra_hdr_preflight_checks_only_gain_map_structure() -> None:
     validate_pose_image(bytes(content))
 
 
-@pytest.mark.parametrize("variant", ["shifted", "truncated", "missing"])
+@pytest.mark.parametrize("variant", ["shifted", "truncated", "missing", "namespace_only"])
 async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant: str) -> None:
     content = b64decode(_IMAGES["ultraHdrJpeg"])
     auxiliary = content.rindex(b"\xff\xd8")
@@ -145,6 +145,10 @@ async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant:
         content = content[:auxiliary] + b"\x00" + content[auxiliary:]
     elif variant == "truncated":
         content = content[:-8]
+    elif variant == "namespace_only":
+        content = content[:auxiliary] + content[auxiliary:].replace(
+            b'hdrgm:Version="1.0"', b'hdrgm:Unknown="1.0"', 1
+        )
     else:
         content = content[:auxiliary]
     with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):

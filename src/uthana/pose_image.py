@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from io import BytesIO
@@ -24,6 +25,7 @@ _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
 _XMP_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
 _HDR_GAIN_MAP_NAMESPACE = b"http://ns.adobe.com/hdr-gain-map/1.0/"
+_HDR_GAIN_MAP_VERSION = re.compile(rb"""\shdrgm:Version\s*=\s*(["'])1\.0\1(?=[\s/>])""")
 _ISO_GAIN_MAP_HEADER = b"urn:iso:std:iso:ts:21496:-1\x00"
 
 
@@ -63,13 +65,22 @@ def _mpf_auxiliary_span(content: bytes, start: int, end: int) -> tuple[int, int]
 
 
 def _read_jpeg_metadata(
-    content: bytes, marker: int, start: int, end: int, metadata: _JpegMetadata
+    content: bytes, marker: int, start: int, end: int, metadata: _JpegMetadata, *, primary: bool
 ) -> None:
     if marker == 0xE1 and content.startswith(_XMP_HEADER, start, end):
-        metadata.has_gain_map_marker |= content.find(_HDR_GAIN_MAP_NAMESPACE, start, end) != -1
+        metadata.has_gain_map_marker |= (
+            content.find(_HDR_GAIN_MAP_NAMESPACE, start, end) != -1
+            and _HDR_GAIN_MAP_VERSION.search(content, start, end) is not None
+        )
     elif marker == 0xE2:
         if content.startswith(_ISO_GAIN_MAP_HEADER, start, end):
-            metadata.has_gain_map_marker = True
+            # ISO 21496-1 has a four-byte version header and at least 33 more bytes on the gain map.
+            version = start + len(_ISO_GAIN_MAP_HEADER)
+            minimum_metadata_bytes = 4 if primary else 37
+            metadata.has_gain_map_marker |= (
+                end - version >= minimum_metadata_bytes
+                and content.startswith(b"\x00\x00", version, end)
+            )
         elif content.startswith(b"MPF\x00", start, end):
             metadata.auxiliary_span = _mpf_auxiliary_span(content, start + 4, end)
 
@@ -130,7 +141,9 @@ def _read_jpeg_picture(content: bytes, start: int, metadata: _JpegMetadata) -> t
         ):
             return offset, False
         if marker in (0xE1, 0xE2):
-            _read_jpeg_metadata(content, marker, offset + 2, offset + length, metadata)
+            _read_jpeg_metadata(
+                content, marker, offset + 2, offset + length, metadata, primary=start == 0
+            )
         offset += length
         is_in_scan = marker == 0xDA
     return offset, False
