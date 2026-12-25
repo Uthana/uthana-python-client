@@ -151,6 +151,7 @@ def _has_single_jpeg_image(content: bytes, *, is_animated: bool) -> bool:
         if is_complete:
             if not candidate.has_gain_map_marker or auxiliary_span != (next_start, offset):
                 return False
+            # Pose inference uses the primary pixels. Check the gain map's container only.
             auxiliary_span = None
     return auxiliary_span is None
 

@@ -126,6 +126,17 @@ async def test_ultra_hdr_jpeg_gain_map_counts_as_one_picture(poses: ItpModule) -
     assert poses._client._graphql.await_args.kwargs["upload"] == ("pose.jpg", content)
 
 
+def test_ultra_hdr_preflight_checks_only_gain_map_structure() -> None:
+    content = bytearray(b64decode(_IMAGES["ultraHdrJpeg"]))
+    auxiliary = content.rindex(b"\xff\xd8")
+    quantization_table = content.index(b"\xff\xdb", auxiliary)
+    content[quantization_table + 4] = 0xFF  # Invalid table precision and ID.
+    with pytest.raises(OSError):
+        with Image.open(BytesIO(content[auxiliary:]), formats=("JPEG",)) as gain_map:
+            gain_map.load()
+    validate_pose_image(bytes(content))
+
+
 @pytest.mark.parametrize("variant", ["shifted", "truncated", "missing"])
 async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant: str) -> None:
     content = b64decode(_IMAGES["ultraHdrJpeg"])

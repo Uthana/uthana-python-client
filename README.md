@@ -38,8 +38,9 @@ integrations share one implementation.
   Call `uthana.validate_pose_image(content)` or await `uthana.validate_pose_image_async(content)`
   to run the same checks without a client.
   Preflight checks the container and uses the host application's Pillow decode settings,
-  including its policy for incomplete image data. The Uthana API makes the final decision on
-  accepting the image.
+  including its policy for incomplete image data. For Ultra HDR, it checks the gain map's
+  structure and decodes the primary image used for pose inference. The Uthana API makes the
+  final decision on accepting the image.
 - `motions.share(character_id, motion_id)` creates a **public** viewer link for people
   outside the organization. The owner already sees the motion at
   `https://uthana.com/app/play/<character_id>/<motion_id>` while logged in.
