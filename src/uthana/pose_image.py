@@ -3,7 +3,9 @@
 import asyncio
 import os
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from io import BytesIO
+from struct import unpack_from
 
 from anyio import CapacityLimiter, to_thread
 from anyio.lowlevel import RunVar, checkpoint_if_cancelled
@@ -25,6 +27,53 @@ _HDR_GAIN_MAP_NAMESPACE = b"http://ns.adobe.com/hdr-gain-map/1.0/"
 _ISO_GAIN_MAP_HEADER = b"urn:iso:std:iso:ts:21496:-1\x00"
 
 
+@dataclass
+class _JpegMetadata:
+    has_gain_map_marker: bool = False
+    auxiliary_span: tuple[int, int] | None = None
+
+
+def _mpf_auxiliary_span(content: bytes, start: int, end: int) -> tuple[int, int] | None:
+    # MPF is a TIFF directory. MPEntry holds two 16-byte records for a primary and its gain map.
+    byte_order = {b"II": "<", b"MM": ">"}.get(content[start : start + 2])
+    if byte_order is None or end - start < 8:
+        return None
+    magic, pointer = unpack_from(f"{byte_order}HI", content, start + 2)
+    directory = start + pointer
+    if magic != 42 or pointer < 8 or directory + 2 > end:
+        return None
+    (count,) = unpack_from(f"{byte_order}H", content, directory)
+    first = directory + 2
+    last = first + 12 * count
+    if last > end:
+        return None
+    for offset in range(first, last, 12):
+        tag, kind, size, pointer = unpack_from(f"{byte_order}HHII", content, offset)
+        if (
+            tag == 0xB002
+            and kind == 7
+            and size == 32
+            and pointer >= 8
+            and start + pointer + size <= end
+        ):
+            length, relative_offset = unpack_from(f"{byte_order}II", content, start + pointer + 20)
+            auxiliary = start + relative_offset
+            return auxiliary, auxiliary + length
+    return None
+
+
+def _read_jpeg_metadata(
+    content: bytes, marker: int, start: int, end: int, metadata: _JpegMetadata
+) -> None:
+    if marker == 0xE1 and content.startswith(_XMP_HEADER, start, end):
+        metadata.has_gain_map_marker |= content.find(_HDR_GAIN_MAP_NAMESPACE, start, end) != -1
+    elif marker == 0xE2:
+        if content.startswith(_ISO_GAIN_MAP_HEADER, start, end):
+            metadata.has_gain_map_marker = True
+        elif content.startswith(b"MPF\x00", start, end):
+            metadata.auxiliary_span = _mpf_auxiliary_span(content, start + 4, end)
+
+
 def _reset_pose_workers_after_fork() -> None:
     global _POSE_IMAGE_WORKERS
     _POSE_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2)
@@ -34,7 +83,7 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_pose_workers_after_fork)
 
 
-def _read_jpeg_picture(content: bytes, start: int) -> tuple[int, bool]:
+def _read_jpeg_picture(content: bytes, start: int, metadata: _JpegMetadata) -> tuple[int, bool]:
     # Walk past metadata and through each scan so the marker belongs to this picture.
     offset = start + 2
     is_in_scan = False
@@ -80,36 +129,30 @@ def _read_jpeg_picture(content: bytes, start: int) -> tuple[int, bool]:
             not has_frame or length < 8 or length != 6 + 2 * content[offset + 2]
         ):
             return offset, False
+        if marker in (0xE1, 0xE2):
+            _read_jpeg_metadata(content, marker, offset + 2, offset + length, metadata)
         offset += length
         is_in_scan = marker == 0xDA
     return offset, False
 
 
-def _has_single_jpeg_image(content: bytes, *, has_gain_map: bool) -> bool:
-    offset, is_complete = _read_jpeg_picture(content, 0)
+def _has_single_jpeg_image(content: bytes, *, is_animated: bool) -> bool:
+    primary = _JpegMetadata()
+    offset, is_complete = _read_jpeg_picture(content, 0, primary)
     if not is_complete:
         return False
+    auxiliary_span = primary.auxiliary_span if primary.has_gain_map_marker else None
+    if is_animated and auxiliary_span is None:
+        raise ValueError(_ANIMATION_ERROR)
     while (next_start := content.find(b"\xff\xd8", offset)) != -1:
         # Resume past parsed segments, including any embedded thumbnails.
-        offset, is_complete = _read_jpeg_picture(content, next_start)
+        candidate = _JpegMetadata()
+        offset, is_complete = _read_jpeg_picture(content, next_start, candidate)
         if is_complete:
-            if not has_gain_map:
+            if not candidate.has_gain_map_marker or auxiliary_span != (next_start, offset):
                 return False
-            has_gain_map = False
+            auxiliary_span = None
     return True
-
-
-def _has_jpeg_gain_map(image: JpegImageFile) -> bool:
-    return any(
-        (
-            marker == "APP1"
-            and metadata.startswith(_XMP_HEADER)
-            and _HDR_GAIN_MAP_NAMESPACE in metadata
-            and b"GainMap" in metadata
-        )
-        or (marker == "APP2" and metadata.startswith(_ISO_GAIN_MAP_HEADER))
-        for marker, metadata in image.applist
-    )
 
 
 def _has_valid_png_end(content: bytes) -> bool:
@@ -158,14 +201,12 @@ def validate_pose_image(content: bytes) -> None:
         with Image.open(BytesIO(content), formats=_POSE_IMAGE_FORMATS) as image:
             if image.width * image.height > MAX_POSE_IMAGE_PIXELS:
                 raise ValueError(_PIXEL_LIMIT_ERROR)
-            has_gain_map = isinstance(image, JpegImageFile) and _has_jpeg_gain_map(image)
-            is_animated = getattr(image, "is_animated", False) and not has_gain_map
-            if is_animated or image.get_format_mimetype() == "image/apng":
+            is_animated = bool(getattr(image, "is_animated", False))
+            if isinstance(image, JpegImageFile):
+                if not _has_single_jpeg_image(content, is_animated=is_animated):
+                    raise ValueError(_FORMAT_ERROR)
+            elif is_animated or image.get_format_mimetype() == "image/apng":
                 raise ValueError(_ANIMATION_ERROR)
-            if isinstance(image, JpegImageFile) and not _has_single_jpeg_image(
-                content, has_gain_map=has_gain_map
-            ):
-                raise ValueError(_FORMAT_ERROR)
             if image.format != "PNG":
                 image.load()
                 return
