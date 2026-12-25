@@ -2,11 +2,11 @@
 
 import asyncio
 import os
-import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from io import BytesIO
 from struct import unpack_from
+from xml.etree import ElementTree
 
 from anyio import CapacityLimiter, to_thread
 from anyio.lowlevel import RunVar, checkpoint_if_cancelled
@@ -24,10 +24,7 @@ _PIXEL_LIMIT_ERROR = "Choose a pose image of at most 20 megapixels."
 _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or WebP."
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
 _XMP_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
-_HDR_GAIN_MAP_NAMESPACE = re.compile(
-    rb"""\sxmlns:([^\s=:"'<>/]+)\s*=\s*(["'])http://ns\.adobe\.com/hdr-gain-map/1\.0/\2"""
-)
-_HDR_GAIN_MAP_VERSION = re.compile(rb"""\s([^\s=:"'<>/]+):Version\s*=\s*(["'])1\.0\2(?=[\s/>])""")
+_HDR_GAIN_MAP_VERSION = "{http://ns.adobe.com/hdr-gain-map/1.0/}Version"
 _ISO_GAIN_MAP_HEADER = b"urn:iso:std:iso:ts:21496:-1\x00"
 
 
@@ -70,9 +67,8 @@ def _read_jpeg_metadata(
     content: bytes, marker: int, start: int, end: int, metadata: _JpegMetadata, *, primary: bool
 ) -> None:
     if marker == 0xE1 and content.startswith(_XMP_HEADER, start, end):
-        prefixes = {match[1] for match in _HDR_GAIN_MAP_NAMESPACE.finditer(content, start, end)}
-        metadata.has_gain_map_marker |= any(
-            match[1] in prefixes for match in _HDR_GAIN_MAP_VERSION.finditer(content, start, end)
+        metadata.has_gain_map_marker |= _has_xmp_gain_map_version(
+            content[start + len(_XMP_HEADER) : end]
         )
     elif marker == 0xE2:
         if content.startswith(_ISO_GAIN_MAP_HEADER, start, end):
@@ -85,6 +81,21 @@ def _read_jpeg_metadata(
             )
         elif content.startswith(b"MPF\x00", start, end):
             metadata.auxiliary_span = _mpf_auxiliary_span(content, start + 4, end)
+
+
+def _has_xmp_gain_map_version(packet: bytes) -> bool:
+    try:
+        text = packet.decode("utf-8")
+        if "<!DOCTYPE" in text:
+            return False
+        root = ElementTree.fromstring(text)
+    except (ElementTree.ParseError, UnicodeDecodeError):
+        return False
+    return any(
+        element.get(_HDR_GAIN_MAP_VERSION, "").strip() == "1.0"
+        or (element.tag == _HDR_GAIN_MAP_VERSION and (element.text or "").strip() == "1.0")
+        for element in root.iter()
+    )
 
 
 def _reset_pose_workers_after_fork() -> None:

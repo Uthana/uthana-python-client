@@ -120,13 +120,22 @@ async def test_jpeg_with_multiple_pictures_never_submits(poses: ItpModule) -> No
     poses._client._graphql.assert_not_called()
 
 
-@pytest.mark.parametrize("prefix", [b"hdrgm", b"gain_"])
-async def test_ultra_hdr_jpeg_gain_map_counts_as_one_picture(
-    poses: ItpModule, prefix: bytes
-) -> None:
+@pytest.mark.parametrize("form", ["attribute", "alias", "element"])
+async def test_ultra_hdr_jpeg_gain_map_counts_as_one_picture(poses: ItpModule, form: str) -> None:
     content = b64decode(_IMAGES["ultraHdrJpeg"])
     auxiliary = content.rindex(b"\xff\xd8")
-    content = content[:auxiliary] + content[auxiliary:].replace(b"hdrgm", prefix)
+    header = b"http://ns.adobe.com/xap/1.0/\x00"
+    xmp = content.index(header, auxiliary)
+    end = xmp - 2 + int.from_bytes(content[xmp - 2 : xmp], "big")
+    start = xmp + len(header)
+    packet = content[start:end]
+    if form == "alias":
+        packet = packet.replace(b"hdrgm", b"gain_")
+    elif form == "element":
+        packet = packet.replace(b"\n                 ", b"\n ").replace(
+            b' hdrgm:Version="1.0">', b"><hdrgm:Version>1.0</hdrgm:Version>"
+        )
+    content = content[:start] + packet.ljust(end - start) + content[end:]
     await poses.create_from_bytes("pose.jpg", content=content)
     assert poses._client._graphql.await_args.kwargs["upload"] == ("pose.jpg", content)
 
@@ -418,24 +427,35 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
 
 
 @pytest.mark.parametrize(
-    ("path", "error_type", "has_data", "kind"),
+    ("path", "error_type", "data", "kind"),
     [
-        (None, None, False, "graphql"),
-        (None, None, True, "uncertain"),
-        (["create_image_to_pose"], "PoseImageError", True, "graphql"),
-        (["create_image_to_pose"], None, True, "uncertain"),
-        (["create_image_to_pose", "job", "status"], None, True, "uncertain"),
+        (None, None, None, "graphql"),
+        (None, None, {"create_image_to_pose": None}, "uncertain"),
+        (["create_image_to_pose"], "PoseImageError", {"create_image_to_pose": None}, "graphql"),
+        (
+            ["create_image_to_pose"],
+            "PoseImageError",
+            {"create_image_to_pose": {"job": {"id": "job1", "status": "READY"}}},
+            "uncertain",
+        ),
+        (["create_image_to_pose"], None, {"create_image_to_pose": None}, "uncertain"),
+        (
+            ["create_image_to_pose", "job", "status"],
+            None,
+            {"create_image_to_pose": None},
+            "uncertain",
+        ),
     ],
 )
 async def test_pose_graphql_execution_errors(
-    path: list[str] | None, error_type: str | None, has_data: bool, kind: str
+    path: list[str] | None, error_type: str | None, data: dict[str, object] | None, kind: str
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         body: dict[str, object] = {
             "errors": [{"message": "Pose error", "path": path, "type": error_type}],
         }
-        if has_data:
-            body["data"] = {"create_image_to_pose": None}
+        if data is not None:
+            body["data"] = data
         return httpx.Response(200, json=body)
 
     client = Uthana("test-key", telemetry=False, transport=httpx.MockTransport(handler))

@@ -21,6 +21,8 @@ def _has_unconfirmed_result(error: UthanaError) -> bool:
     if error.kind != "graphql" or error.response_data is None:
         return False
     has_execution_data = "data" in error.response_data
+    data = error.response_data.get("data")
+    has_mutation_data = isinstance(data, dict) and data.get("create_image_to_pose") is not None
     errors = error.response_data.get("errors")
     if not isinstance(errors, list):
         return has_execution_data
@@ -31,7 +33,11 @@ def _has_unconfirmed_result(error: UthanaError) -> bool:
             continue
         path = item.get("path")
         is_pose_error = isinstance(path, list) and bool(path) and path[0] == "create_image_to_pose"
-        is_rejection = path == ["create_image_to_pose"] and item.get("type") == "PoseImageError"
+        is_rejection = (
+            not has_mutation_data
+            and path == ["create_image_to_pose"]
+            and item.get("type") == "PoseImageError"
+        )
         if (has_execution_data or is_pose_error) and not is_rejection:
             return True
     return False
