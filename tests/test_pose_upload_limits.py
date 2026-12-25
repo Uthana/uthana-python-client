@@ -120,6 +120,12 @@ async def test_jpeg_with_multiple_pictures_never_submits(poses: ItpModule) -> No
     poses._client._graphql.assert_not_called()
 
 
+async def test_ultra_hdr_jpeg_gain_map_counts_as_one_picture(poses: ItpModule) -> None:
+    content = b64decode(_IMAGES["ultraHdrJpeg"])
+    await poses.create_from_bytes("pose.jpg", content=content)
+    assert poses._client._graphql.await_args.kwargs["upload"] == ("pose.jpg", content)
+
+
 async def test_jpeg_with_empty_scan_never_submits(poses: ItpModule) -> None:
     content = b64decode(_IMAGES["jpeg"])
     scan_header = content.index(b"\xff\xda") + 2

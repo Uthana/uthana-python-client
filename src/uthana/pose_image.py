@@ -8,6 +8,7 @@ from io import BytesIO
 from anyio import CapacityLimiter, to_thread
 from anyio.lowlevel import RunVar, checkpoint_if_cancelled
 from PIL import Image
+from PIL.JpegImagePlugin import JpegImageFile
 
 MAX_POSE_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_POSE_IMAGE_PIXELS = 20_000_000
@@ -19,6 +20,9 @@ _PNG_END_CHUNK = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 _PIXEL_LIMIT_ERROR = "Choose a pose image of at most 20 megapixels."
 _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or WebP."
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
+_XMP_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
+_HDR_GAIN_MAP_NAMESPACE = b"http://ns.adobe.com/hdr-gain-map/1.0/"
+_ISO_GAIN_MAP_HEADER = b"urn:iso:std:iso:ts:21496:-1\x00"
 
 
 def _reset_pose_workers_after_fork() -> None:
@@ -81,7 +85,7 @@ def _read_jpeg_picture(content: bytes, start: int) -> tuple[int, bool]:
     return offset, False
 
 
-def _has_single_jpeg_image(content: bytes) -> bool:
+def _has_single_jpeg_image(content: bytes, *, has_gain_map: bool) -> bool:
     offset, is_complete = _read_jpeg_picture(content, 0)
     if not is_complete:
         return False
@@ -89,8 +93,23 @@ def _has_single_jpeg_image(content: bytes) -> bool:
         # Resume past parsed segments, including any embedded thumbnails.
         offset, is_complete = _read_jpeg_picture(content, next_start)
         if is_complete:
-            return False
+            if not has_gain_map:
+                return False
+            has_gain_map = False
     return True
+
+
+def _has_jpeg_gain_map(image: JpegImageFile) -> bool:
+    return any(
+        (
+            marker == "APP1"
+            and metadata.startswith(_XMP_HEADER)
+            and _HDR_GAIN_MAP_NAMESPACE in metadata
+            and b"GainMap" in metadata
+        )
+        or (marker == "APP2" and metadata.startswith(_ISO_GAIN_MAP_HEADER))
+        for marker, metadata in image.applist
+    )
 
 
 def _has_valid_png_end(content: bytes) -> bool:
@@ -139,10 +158,13 @@ def validate_pose_image(content: bytes) -> None:
         with Image.open(BytesIO(content), formats=_POSE_IMAGE_FORMATS) as image:
             if image.width * image.height > MAX_POSE_IMAGE_PIXELS:
                 raise ValueError(_PIXEL_LIMIT_ERROR)
-            is_animated = getattr(image, "is_animated", False)
+            has_gain_map = isinstance(image, JpegImageFile) and _has_jpeg_gain_map(image)
+            is_animated = getattr(image, "is_animated", False) and not has_gain_map
             if is_animated or image.get_format_mimetype() == "image/apng":
                 raise ValueError(_ANIMATION_ERROR)
-            if image.format == "JPEG" and not _has_single_jpeg_image(content):
+            if isinstance(image, JpegImageFile) and not _has_single_jpeg_image(
+                content, has_gain_map=has_gain_map
+            ):
                 raise ValueError(_FORMAT_ERROR)
             if image.format != "PNG":
                 image.load()

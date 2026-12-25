@@ -34,6 +34,7 @@ integrations share one implementation.
   `motions.download_allowed(...)` checks eligibility without creating a download.
 - `itp.create(...)` and `itp.create_from_bytes(...)` check for a single still
   PNG, JPEG, or WebP of at most 20 MiB and 20 megapixels before submitting a job.
+  An Ultra HDR JPEG with an auxiliary gain map counts as one still image.
   Call `uthana.validate_pose_image(content)` or await `uthana.validate_pose_image_async(content)`
   to run the same checks without a client.
   Preflight checks the container and uses the host application's Pillow decode settings,
