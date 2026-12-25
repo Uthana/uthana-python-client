@@ -118,11 +118,20 @@ async def test_jpeg_with_multiple_pictures_never_submits(poses: ItpModule) -> No
     poses._client._graphql.assert_not_called()
 
 
+async def test_jpeg_with_empty_scan_never_submits(poses: ItpModule) -> None:
+    content = b64decode(_IMAGES["jpeg"])
+    scan_header = content.index(b"\xff\xda") + 2
+    scan_data = scan_header + int.from_bytes(content[scan_header : scan_header + 2], "big")
+    with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
+        await poses.create_from_bytes("pose.jpg", content=content[:scan_data] + b"\xff\xd9")
+    poses._client._graphql.assert_not_called()
+
+
 @pytest.mark.parametrize("image_format", ["jpeg", "png"])
 async def test_complete_image_with_trailing_padding_submits(
     poses: ItpModule, image_format: str
 ) -> None:
-    content = b64decode(_IMAGES[image_format]) + b"\x00\x00"
+    content = b64decode(_IMAGES[image_format]) + b"\x00\x00\xff\xd8padding"
     filename = f"pose.{image_format}"
     await poses.create_from_bytes(filename, content=content)
     assert poses._client._graphql.await_args.kwargs["upload"] == (filename, content)

@@ -17,39 +17,49 @@ _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
 
 
-def _has_single_jpeg_image(content: bytes) -> bool:
-    # Walk past metadata and through each scan so the marker belongs to the primary picture.
-    offset = 2
+def _jpeg_end(content: bytes, start: int = 0) -> int | None:
+    # Walk past metadata and through each scan so the marker belongs to this picture.
+    offset = start + 2
     is_in_scan = False
-    has_scan = False
+    has_scan_data = False
     while offset < len(content):
         if is_in_scan:
-            offset = content.find(b"\xff", offset)
+            next_marker = content.find(b"\xff", offset)
+            has_scan_data |= next_marker > offset
+            offset = next_marker
         if offset < 0 or content[offset] != 0xFF:
-            return False
+            return None
         while offset < len(content) and content[offset] == 0xFF:
             offset += 1
         if offset == len(content):
-            return False
+            return None
         marker = content[offset]
         offset += 1
         if is_in_scan and (marker == 0x00 or 0xD0 <= marker <= 0xD7):
+            has_scan_data |= marker == 0x00
             continue  # Escaped scan data or a restart marker.
         if marker == 0xD9:
-            return has_scan and content.find(b"\xff\xd8", offset) == -1
+            return offset if has_scan_data else None
         if marker in (0x00, 0xD8):
-            return False
+            return None
         if marker == 0x01:
             continue  # Standalone temporary marker.
         if offset + 2 > len(content):
-            return False
+            return None
         length = int.from_bytes(content[offset : offset + 2], "big")
         if length < 2 or offset + length > len(content):
-            return False
+            return None
         offset += length
         is_in_scan = marker == 0xDA
-        has_scan |= is_in_scan
-    return False
+    return None
+
+
+def _has_single_jpeg_image(content: bytes) -> bool:
+    end = _jpeg_end(content)
+    if end is None:
+        return False
+    next_start = content.find(b"\xff\xd8", end)
+    return next_start == -1 or _jpeg_end(content, next_start) is None
 
 
 def _has_valid_png_end(content: bytes) -> bool:
