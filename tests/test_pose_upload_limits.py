@@ -120,6 +120,106 @@ async def test_jpeg_with_multiple_pictures_never_submits(poses: ItpModule) -> No
     poses._client._graphql.assert_not_called()
 
 
+@pytest.mark.parametrize("form", ["attribute", "alias", "element"])
+async def test_ultra_hdr_jpeg_gain_map_counts_as_one_picture(poses: ItpModule, form: str) -> None:
+    content = b64decode(_IMAGES["ultraHdrJpeg"])
+    auxiliary = content.rindex(b"\xff\xd8")
+    header = b"http://ns.adobe.com/xap/1.0/\x00"
+    xmp = content.index(header, auxiliary)
+    end = xmp - 2 + int.from_bytes(content[xmp - 2 : xmp], "big")
+    start = xmp + len(header)
+    packet = content[start:end]
+    if form == "alias":
+        packet = packet.replace(b"hdrgm", b"gain_")
+    elif form == "element":
+        packet = packet.replace(b"\n                 ", b"\n ").replace(
+            b' hdrgm:Version="1.0">', b"><hdrgm:Version>1.0</hdrgm:Version>"
+        )
+    content = content[:start] + packet.ljust(end - start) + content[end:]
+    await poses.create_from_bytes("pose.jpg", content=content)
+    assert poses._client._graphql.await_args.kwargs["upload"] == ("pose.jpg", content)
+
+
+def test_ultra_hdr_preflight_checks_only_gain_map_structure() -> None:
+    content = bytearray(b64decode(_IMAGES["ultraHdrJpeg"]))
+    auxiliary = content.rindex(b"\xff\xd8")
+    quantization_table = content.index(b"\xff\xdb", auxiliary)
+    content[quantization_table + 4] = 0xFF  # Invalid table precision and ID.
+    with pytest.raises(OSError):
+        with Image.open(BytesIO(content[auxiliary:]), formats=("JPEG",)) as gain_map:
+            gain_map.load()
+    validate_pose_image(bytes(content))
+
+
+@pytest.mark.parametrize(("flags", "fractions"), [(0, 7), (0x80, 17), (0x88, 17)])
+def test_iso_gain_map_metadata_requires_the_declared_channel_lengths(
+    flags: int, fractions: int
+) -> None:
+    if flags & 0x08:
+        values = struct.pack(">I", 1) * (1 + fractions)
+    else:
+        values = struct.pack(">II", 1, 1) * fractions
+    metadata = b"\x00\x00\x00\x00" + bytes([flags]) + values
+    assert pose_image._has_iso_gain_map_metadata(metadata, 0, len(metadata), primary=False)
+    assert not pose_image._has_iso_gain_map_metadata(metadata, 0, len(metadata) - 1, primary=False)
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "shifted",
+        "truncated",
+        "missing",
+        "namespace_only",
+        "undeclared_gain_map",
+        "missing_index",
+        "short_primary",
+        "extra_image",
+        "mixed_signals",
+    ],
+)
+async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant: str) -> None:
+    content = b64decode(_IMAGES["ultraHdrJpeg"])
+    auxiliary = content.rindex(b"\xff\xd8")
+    if variant == "shifted":
+        content = content[:auxiliary] + b"\x00" + content[auxiliary:]
+    elif variant == "truncated":
+        content = content[:-8]
+    elif variant == "namespace_only":
+        content = content[:auxiliary] + content[auxiliary:].replace(
+            b'hdrgm:Version="1.0"', b'hdrgm:Unknown="1.0"', 1
+        )
+    elif variant == "undeclared_gain_map":
+        content = (
+            content[:auxiliary].replace(b'Item:Semantic="GainMap"', b'Item:Semantic="Unknown"', 1)
+            + content[auxiliary:]
+        )
+    elif variant == "missing_index":
+        content = content.replace(b"MPF\x00", b"JUNK", 1)
+    elif variant == "short_primary":
+        tiff = content.index(b"MPF\x00") + 4
+        mp_entry = content.index(b"\x02\xb0", tiff)
+        (entries,) = struct.unpack_from("<I", content, mp_entry + 8)
+        length = tiff + entries + 4
+        content = content[:length] + struct.pack("<I", auxiliary - 1) + content[length + 4 :]
+    elif variant == "extra_image":
+        tiff = content.index(b"MPF\x00") + 4
+        count = content.index(b"\x01\xb0", tiff) + 8
+        content = content[:count] + struct.pack("<I", 3) + content[count + 4 :]
+    elif variant == "mixed_signals":
+        primary_xmp = content.index(b"http://ns.adobe.com/xap/1.0/\x00")
+        iso_marker = b"urn:iso:std:iso:ts:21496:-1\x00\x00\x00\x00\x00"
+        changed = bytearray(content)
+        changed[primary_xmp - 3] = 0xE2
+        changed[primary_xmp : primary_xmp + len(iso_marker)] = iso_marker
+        content = bytes(changed)
+    else:
+        content = content[:auxiliary]
+    with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
+        await poses.create_from_bytes("pose.jpg", content=content)
+    poses._client._graphql.assert_not_called()
+
+
 async def test_jpeg_with_empty_scan_never_submits(poses: ItpModule) -> None:
     content = b64decode(_IMAGES["jpeg"])
     scan_header = content.index(b"\xff\xda") + 2
@@ -323,15 +423,15 @@ async def test_unpollable_pose_response_is_uncertain(job: object) -> None:
         client.close()
 
 
-@pytest.mark.parametrize("fault", ["timeout", "bad_gateway", "invalid_gzip"])
+@pytest.mark.parametrize("fault", ["timeout", "gateway_timeout", "invalid_gzip"])
 async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
     requests: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request.content)
         if len(requests) == 1:
-            if fault == "bad_gateway":
-                return httpx.Response(502, text="Upstream response was lost")
+            if fault == "gateway_timeout":
+                return httpx.Response(504, text="Upstream response was lost")
             if fault == "invalid_gzip":
                 return httpx.Response(
                     200,
@@ -350,6 +450,7 @@ async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
                 "pose.png", content=b64decode(_IMAGES["png"]), request_id="pose-01"
             )
         assert failure.value.kind == "uncertain"
+        assert failure.value.status_code == (504 if fault == "gateway_timeout" else 502)
         assert len(requests) == 1
         job = await client.itp.create_from_bytes(
             "pose.png", content=b64decode(_IMAGES["png"]), request_id="pose-01"
@@ -376,24 +477,35 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
 
 
 @pytest.mark.parametrize(
-    ("path", "error_type", "has_data", "kind"),
+    ("path", "error_type", "data", "kind"),
     [
-        (None, None, False, "graphql"),
-        (None, None, True, "uncertain"),
-        (["create_image_to_pose"], "PoseImageError", True, "graphql"),
-        (["create_image_to_pose"], None, True, "uncertain"),
-        (["create_image_to_pose", "job", "status"], None, True, "uncertain"),
+        (None, None, None, "graphql"),
+        (None, None, {"create_image_to_pose": None}, "uncertain"),
+        (["create_image_to_pose"], "PoseImageError", {"create_image_to_pose": None}, "graphql"),
+        (
+            ["create_image_to_pose"],
+            "PoseImageError",
+            {"create_image_to_pose": {"job": {"id": "job1", "status": "READY"}}},
+            "uncertain",
+        ),
+        (["create_image_to_pose"], None, {"create_image_to_pose": None}, "uncertain"),
+        (
+            ["create_image_to_pose", "job", "status"],
+            None,
+            {"create_image_to_pose": None},
+            "uncertain",
+        ),
     ],
 )
 async def test_pose_graphql_execution_errors(
-    path: list[str] | None, error_type: str | None, has_data: bool, kind: str
+    path: list[str] | None, error_type: str | None, data: dict[str, object] | None, kind: str
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         body: dict[str, object] = {
             "errors": [{"message": "Pose error", "path": path, "type": error_type}],
         }
-        if has_data:
-            body["data"] = {"create_image_to_pose": None}
+        if data is not None:
+            body["data"] = data
         return httpx.Response(200, json=body)
 
     client = Uthana("test-key", telemetry=False, transport=httpx.MockTransport(handler))
