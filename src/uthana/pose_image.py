@@ -17,6 +17,51 @@ _ANIMATION_ERROR = "Choose a still pose image. Export one frame as PNG, JPEG, or
 _FORMAT_ERROR = "Choose a readable PNG, JPEG, or WebP pose image."
 
 
+def _has_single_jpeg_image(content: bytes) -> bool:
+    # Walk past metadata and through each scan so the marker belongs to the primary picture.
+    offset = 2
+    is_in_scan = False
+    has_scan = False
+    while offset < len(content):
+        if is_in_scan:
+            offset = content.find(b"\xff", offset)
+        if offset < 0 or content[offset] != 0xFF:
+            return False
+        while offset < len(content) and content[offset] == 0xFF:
+            offset += 1
+        if offset == len(content):
+            return False
+        marker = content[offset]
+        offset += 1
+        if is_in_scan and (marker == 0x00 or 0xD0 <= marker <= 0xD7):
+            continue  # Escaped scan data or a restart marker.
+        if marker == 0xD9:
+            return has_scan and content.find(b"\xff\xd8", offset) == -1
+        if marker in (0x00, 0xD8):
+            return False
+        if marker == 0x01:
+            continue  # Standalone temporary marker.
+        if offset + 2 > len(content):
+            return False
+        length = int.from_bytes(content[offset : offset + 2], "big")
+        if length < 2 or offset + length > len(content):
+            return False
+        offset += length
+        is_in_scan = marker == 0xDA
+        has_scan |= is_in_scan
+    return False
+
+
+def _has_valid_png_end(content: bytes) -> bool:
+    offset = 8  # After the PNG signature.
+    while offset + 12 <= len(content):
+        if content[offset + 4 : offset + 8] == b"IEND":
+            return content[offset : offset + 12] == _PNG_END_CHUNK
+        chunk_length = int.from_bytes(content[offset : offset + 4], "big")
+        offset += chunk_length + 12
+    return False
+
+
 def _webp_dimensions(content: bytes) -> tuple[int, int]:
     # Read the first RIFF chunk. Pillow creates the decode canvas as part of Image.open().
     chunk = content[12:16]
@@ -56,12 +101,12 @@ def validate_pose_image(content: bytes) -> None:
             is_animated = getattr(image, "is_animated", False)
             if is_animated or image.get_format_mimetype() == "image/apng":
                 raise ValueError(_ANIMATION_ERROR)
-            if image.format == "JPEG" and not content.endswith(b"\xff\xd9"):
+            if image.format == "JPEG" and not _has_single_jpeg_image(content):
                 raise ValueError(_FORMAT_ERROR)
             if image.format != "PNG":
                 image.load()
                 return
-            if not content.endswith(_PNG_END_CHUNK):
+            if not _has_valid_png_end(content):
                 raise OSError("Missing or invalid PNG end chunk")
             # PNG verification checks chunk integrity. Loading checks the pixel data.
             image.verify()
