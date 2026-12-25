@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, mock_open, patch
 
 import httpx
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 
 from uthana import (
     MAX_POSE_IMAGE_BYTES,
@@ -97,7 +97,11 @@ async def test_unsupported_images_never_submit(
     poses._client._graphql.assert_not_called()
 
 
-async def test_truncated_jpeg_never_submits(poses: ItpModule) -> None:
+@pytest.mark.parametrize("allow_truncated", [False, True])
+async def test_truncated_jpeg_never_submits(
+    poses: ItpModule, monkeypatch: pytest.MonkeyPatch, allow_truncated: bool
+) -> None:
+    monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", allow_truncated)
     content = b64decode(_IMAGES["jpeg"])[:-8]
     with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
         await poses.create_from_bytes("pose.jpg", content=content)

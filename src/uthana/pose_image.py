@@ -55,6 +55,8 @@ def validate_pose_image(content: bytes) -> None:
             is_animated = getattr(image, "is_animated", False)
             if is_animated or image.get_format_mimetype() == "image/apng":
                 raise ValueError(_ANIMATION_ERROR)
+            if image.format == "JPEG" and not content.endswith(b"\xff\xd9"):
+                raise ValueError(_FORMAT_ERROR)
             if image.format != "PNG":
                 image.load()
                 return
