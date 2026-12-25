@@ -31,10 +31,10 @@ _ISO_GAIN_MAP_HEADER = b"urn:iso:std:iso:ts:21496:-1\x00"
 @dataclass
 class _JpegMetadata:
     has_gain_map_marker: bool = False
-    auxiliary_span: tuple[int, int] | None = None
+    mpf: tuple[int, int, int] | None = None
 
 
-def _mpf_auxiliary_span(content: bytes, start: int, end: int) -> tuple[int, int] | None:
+def _mpf_image_spans(content: bytes, start: int, end: int) -> tuple[int, int, int] | None:
     # MPF is a TIFF directory. MPEntry holds two 16-byte records for a primary and its gain map.
     byte_order = {b"II": "<", b"MM": ">"}.get(content[start : start + 2])
     if byte_order is None or end - start < 8:
@@ -57,9 +57,13 @@ def _mpf_auxiliary_span(content: bytes, start: int, end: int) -> tuple[int, int]
             and pointer >= 8
             and start + pointer + size <= end
         ):
-            length, relative_offset = unpack_from(f"{byte_order}II", content, start + pointer + 20)
+            entries = start + pointer
+            primary_length, primary_offset = unpack_from(f"{byte_order}II", content, entries + 4)
+            if primary_offset != 0:
+                return None
+            length, relative_offset = unpack_from(f"{byte_order}II", content, entries + 20)
             auxiliary = start + relative_offset
-            return auxiliary, auxiliary + length
+            return primary_length, auxiliary, auxiliary + length
     return None
 
 
@@ -80,7 +84,7 @@ def _read_jpeg_metadata(
                 and content.startswith(b"\x00\x00", version, end)
             )
         elif content.startswith(b"MPF\x00", start, end):
-            metadata.auxiliary_span = _mpf_auxiliary_span(content, start + 4, end)
+            metadata.mpf = _mpf_image_spans(content, start + 4, end)
 
 
 def _has_xmp_gain_map_version(packet: bytes) -> bool:
@@ -167,19 +171,21 @@ def _has_single_jpeg_image(content: bytes, *, is_animated: bool) -> bool:
     offset, is_complete = _read_jpeg_picture(content, 0, primary)
     if not is_complete:
         return False
-    auxiliary_span = primary.auxiliary_span if primary.has_gain_map_marker else None
-    if is_animated and auxiliary_span is None:
+    mpf = primary.mpf if primary.has_gain_map_marker else None
+    if mpf and mpf[0] != offset:
+        return False
+    if is_animated and mpf is None:
         raise ValueError(_ANIMATION_ERROR)
     while (next_start := content.find(b"\xff\xd8", offset)) != -1:
         # Resume past parsed segments, including any embedded thumbnails.
         candidate = _JpegMetadata()
         offset, is_complete = _read_jpeg_picture(content, next_start, candidate)
         if is_complete:
-            if not candidate.has_gain_map_marker or auxiliary_span != (next_start, offset):
+            if not candidate.has_gain_map_marker or mpf is None or mpf[1:] != (next_start, offset):
                 return False
             # Pose inference uses the primary pixels. Check the gain map's container only.
-            auxiliary_span = None
-    return auxiliary_span is None
+            mpf = None
+    return mpf is None
 
 
 def _has_valid_png_end(content: bytes) -> bool:
