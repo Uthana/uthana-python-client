@@ -355,15 +355,15 @@ async def test_unpollable_pose_response_is_uncertain(job: object) -> None:
         client.close()
 
 
-@pytest.mark.parametrize("fault", ["timeout", "bad_gateway", "invalid_gzip"])
+@pytest.mark.parametrize("fault", ["timeout", "gateway_timeout", "invalid_gzip"])
 async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
     requests: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request.content)
         if len(requests) == 1:
-            if fault == "bad_gateway":
-                return httpx.Response(502, text="Upstream response was lost")
+            if fault == "gateway_timeout":
+                return httpx.Response(504, text="Upstream response was lost")
             if fault == "invalid_gzip":
                 return httpx.Response(
                     200,
@@ -382,6 +382,7 @@ async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
                 "pose.png", content=b64decode(_IMAGES["png"]), request_id="pose-01"
             )
         assert failure.value.kind == "uncertain"
+        assert failure.value.status_code == (504 if fault == "gateway_timeout" else 502)
         assert len(requests) == 1
         job = await client.itp.create_from_bytes(
             "pose.png", content=b64decode(_IMAGES["png"]), request_id="pose-01"

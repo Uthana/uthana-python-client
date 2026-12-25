@@ -107,8 +107,13 @@ class ItpModule(_BaseModule):
         except (httpx.TransportError, httpx.DecodingError, UthanaError) as error:
             if isinstance(error, UthanaError) and not _has_unconfirmed_result(error):
                 raise
+            status_code = (
+                error.status_code
+                if isinstance(error, UthanaError) and error.kind == "http"
+                else 502
+            )
             raise UthanaError(
-                502,
+                status_code,
                 "Pose submission was not confirmed. Check existing pose jobs before resubmitting.",
                 kind="uncertain",
             ) from error
