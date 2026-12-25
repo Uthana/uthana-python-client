@@ -152,7 +152,7 @@ def test_ultra_hdr_preflight_checks_only_gain_map_structure() -> None:
 
 
 @pytest.mark.parametrize(
-    "variant", ["shifted", "truncated", "missing", "namespace_only", "short_primary"]
+    "variant", ["shifted", "truncated", "missing", "namespace_only", "short_primary", "extra_image"]
 )
 async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant: str) -> None:
     content = b64decode(_IMAGES["ultraHdrJpeg"])
@@ -171,6 +171,10 @@ async def test_jpeg_gain_map_must_match_declared_span(poses: ItpModule, variant:
         (entries,) = struct.unpack_from("<I", content, mp_entry + 8)
         length = tiff + entries + 4
         content = content[:length] + struct.pack("<I", auxiliary - 1) + content[length + 4 :]
+    elif variant == "extra_image":
+        tiff = content.index(b"MPF\x00") + 4
+        count = content.index(b"\x01\xb0", tiff) + 8
+        content = content[:count] + struct.pack("<I", 3) + content[count + 4 :]
     else:
         content = content[:auxiliary]
     with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):

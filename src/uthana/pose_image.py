@@ -48,8 +48,13 @@ def _mpf_image_spans(content: bytes, start: int, end: int) -> tuple[int, int, in
     last = first + 12 * count
     if last > end:
         return None
+    image_count = None
+    spans = None
     for offset in range(first, last, 12):
         tag, kind, size, pointer = unpack_from(f"{byte_order}HHII", content, offset)
+        if tag == 0xB001 and kind == 4 and size == 1:
+            # NumberOfImages is stored in the value field.
+            image_count = pointer
         if (
             tag == 0xB002
             and kind == 7
@@ -63,8 +68,8 @@ def _mpf_image_spans(content: bytes, start: int, end: int) -> tuple[int, int, in
                 return None
             length, relative_offset = unpack_from(f"{byte_order}II", content, entries + 20)
             auxiliary = start + relative_offset
-            return primary_length, auxiliary, auxiliary + length
-    return None
+            spans = primary_length, auxiliary, auxiliary + length
+    return spans if image_count == 2 else None
 
 
 def _read_jpeg_metadata(
