@@ -32,13 +32,12 @@ def _has_unconfirmed_result(error: UthanaError) -> bool:
                 return True
             continue
         path = item.get("path")
-        is_pose_error = isinstance(path, list) and bool(path) and path[0] == "create_image_to_pose"
         is_rejection = (
             not has_mutation_data
             and path == ["create_image_to_pose"]
             and item.get("type") == "PoseImageError"
         )
-        if (has_execution_data or is_pose_error) and not is_rejection:
+        if (has_execution_data or "path" in item) and not is_rejection:
             return True
     return False
 
