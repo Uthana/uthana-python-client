@@ -26,7 +26,7 @@ def validate_pose_image(content: bytes) -> None:
                 raise ValueError(
                     "Choose a still pose image. Export one frame as PNG, JPEG, or WebP."
                 )
-            image.verify()
+            image.load()
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise ValueError(size_message) from None
     except (OSError, SyntaxError):

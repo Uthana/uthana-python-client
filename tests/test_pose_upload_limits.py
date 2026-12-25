@@ -81,6 +81,13 @@ async def test_unsupported_images_never_submit(
     poses._client._graphql.assert_not_called()
 
 
+async def test_truncated_jpeg_never_submits(poses: ItpModule) -> None:
+    content = b64decode(_IMAGES["jpeg"])[:-8]
+    with pytest.raises(ValueError, match="readable PNG, JPEG, or WebP"):
+        await poses.create_from_bytes("pose.jpg", content=content)
+    poses._client._graphql.assert_not_called()
+
+
 @pytest.mark.parametrize("width", [5000, 5001])
 def test_pose_pixel_limit(width: int) -> None:
     content = BytesIO()
@@ -134,12 +141,15 @@ async def test_unpollable_pose_response_is_uncertain(job: object) -> None:
         client.close()
 
 
-async def test_pose_timeout_is_uncertain_and_allows_explicit_replay() -> None:
+@pytest.mark.parametrize("server_status", [None, 502])
+async def test_pose_unknown_outcome_allows_explicit_replay(server_status: int | None) -> None:
     requests: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request.content)
         if len(requests) == 1:
+            if server_status is not None:
+                return httpx.Response(server_status, text="Upstream response was lost")
             raise httpx.ReadTimeout("response lost", request=request)
         return httpx.Response(
             200, json={"data": {"create_image_to_pose": {"job": {"id": "job1", "status": "READY"}}}}

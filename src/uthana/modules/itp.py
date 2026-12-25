@@ -80,7 +80,9 @@ class ItpModule(_BaseModule):
                 path="create_image_to_pose.job",
                 return_type=Job,
             )
-        except httpx.TransportError as error:
+        except (httpx.TransportError, UthanaError) as error:
+            if isinstance(error, UthanaError) and (error.kind != "http" or error.status_code < 500):
+                raise
             raise UthanaError(
                 502,
                 "Pose submission was not confirmed. Check existing pose jobs before resubmitting.",
