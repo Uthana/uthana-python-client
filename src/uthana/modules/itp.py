@@ -6,10 +6,9 @@ import asyncio
 from pathlib import Path
 
 from ..graphql import q
+from ..pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image
 from ..types import Job
 from ._base import _BaseModule
-
-MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
 
 class ItpModule(_BaseModule):
@@ -24,7 +23,7 @@ class ItpModule(_BaseModule):
         """Submit a PNG, JPEG or WebP. Poll jobs.get with the returned ID."""
         path = Path(file_path)
         with path.open("rb") as source:
-            content = source.read(MAX_IMAGE_BYTES + 1)
+            content = source.read(MAX_POSE_IMAGE_BYTES + 1)
         return await self.create_from_bytes(
             path.name,
             content=content,
@@ -57,10 +56,7 @@ class ItpModule(_BaseModule):
         request_id: str | None = None,
     ) -> Job:
         """Submit a bounded in-memory image snapshot."""
-        if not isinstance(content, bytes):
-            raise ValueError("Pass the pose image content as bytes.")
-        if not content or len(content) > MAX_IMAGE_BYTES:
-            raise ValueError("Choose a nonempty pose image of at most 20 MiB.")
+        validate_pose_image(content)
         return await self._client._graphql(
             q.CREATE_IMAGE_TO_POSE,
             {

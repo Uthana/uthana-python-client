@@ -4,6 +4,7 @@
 
 from .client import Client, Uthana
 from .file_formats import detect_file_format
+from .pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image
 from .stitch import (
     MotionStep,
     StitchInput,
@@ -83,4 +84,6 @@ __all__ = [
     "VtmModelType",
     "detect_mesh_format",
     "detect_file_format",
+    "MAX_POSE_IMAGE_BYTES",
+    "validate_pose_image",
 ]
