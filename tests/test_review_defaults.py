@@ -37,6 +37,9 @@ def invocation(client, operation, sync, kwargs):
             else client.motions.create_looped_motion
         )
         return method("char1", "motion1", **kwargs)
+    if operation == "mirror":
+        method = client.motions.mirror_sync if sync else client.motions.mirror
+        return method("motion1", **kwargs)
     method = (
         client.motions.create_stitched_motion_sync
         if sync
@@ -54,6 +57,7 @@ def configured_client(operation, mode):
         ),
         "generate": ("create_character_from_image", {"character": {"id": "char1"}}),
         "loop": ("create_looped_motion", {"motion": {"id": "motion1"}}),
+        "mirror": ("mirror_motion", {"motion": {"id": "mirrored1"}}),
         "stitch": ("create_enhanced_stitched_motion", {"motion": {"id": "motion1"}}),
     }
     field, receipt = fields[operation]
@@ -84,7 +88,7 @@ def configured_client(operation, mode):
     return client, requests, kwargs, expected
 
 
-@pytest.mark.parametrize("operation", ["prepare", "generate", "loop", "stitch"])
+@pytest.mark.parametrize("operation", ["prepare", "generate", "loop", "mirror", "stitch"])
 @pytest.mark.parametrize("mode", ["omitted", "none", "seconds", "custom"])
 async def test_async_operation_deadlines(operation, mode):
     client, requests, kwargs, expected = configured_client(operation, mode)
@@ -96,7 +100,7 @@ async def test_async_operation_deadlines(operation, mode):
         client.close()
 
 
-@pytest.mark.parametrize("operation", ["prepare", "generate", "loop", "stitch"])
+@pytest.mark.parametrize("operation", ["prepare", "generate", "loop", "mirror", "stitch"])
 @pytest.mark.parametrize("mode", ["omitted", "none", "seconds", "custom"])
 def test_sync_operation_deadlines(operation, mode):
     client, requests, kwargs, expected = configured_client(operation, mode)
@@ -108,7 +112,7 @@ def test_sync_operation_deadlines(operation, mode):
         client.close()
 
 
-@pytest.mark.parametrize("operation", ["loop", "stitch"])
+@pytest.mark.parametrize("operation", ["loop", "mirror", "stitch"])
 @pytest.mark.parametrize(
     "receipt",
     [
@@ -125,7 +129,11 @@ def test_sync_operation_deadlines(operation, mode):
 )
 async def test_missing_motion_receipt_is_uncertain_without_retry(operation, receipt):
     calls = []
-    field = "create_looped_motion" if operation == "loop" else "create_enhanced_stitched_motion"
+    field = {
+        "loop": "create_looped_motion",
+        "mirror": "mirror_motion",
+        "stitch": "create_enhanced_stitched_motion",
+    }[operation]
 
     def handler(request):
         calls.append(request)
@@ -144,7 +152,7 @@ async def test_missing_motion_receipt_is_uncertain_without_retry(operation, rece
         client.close()
 
 
-@pytest.mark.parametrize("operation", ["loop", "stitch"])
+@pytest.mark.parametrize("operation", ["loop", "mirror", "stitch"])
 async def test_graphql_errors_are_not_hidden_by_motion_receipt_guard(operation):
     envelope = {"errors": [{"message": "Example provider error"}], "data": None}
     calls = []

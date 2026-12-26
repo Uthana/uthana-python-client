@@ -184,6 +184,54 @@ class MotionsModule(_BaseModule):
         """Create a trimmed motion without enabling looping (sync)."""
         return asyncio.run(self.trim(motion_id, start, end, name))
 
+    async def mirror(
+        self,
+        motion_id: str,
+        name: str | None = None,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+    ) -> Motion:
+        """Create a left-to-right mirrored copy of a motion as a new motion.
+
+        Left and right swap, so a right-handed action becomes left-handed. The source is kept,
+        and the copy has the same length. Omit ``name`` to use the source name followed by
+        ``(mirrored)``. Charged per second of output. Omitted/``None`` timeout uses
+        360-second HTTP phase limits with a 15-second connect limit. No retries.
+        """
+        if not isinstance(motion_id, str) or not motion_id.strip():
+            raise ValueError("motion_id must be a non-empty string")
+        if name is not None and (not isinstance(name, str) or not name.strip()):
+            raise ValueError("name must be a non-empty string when provided")
+        motion = await self._client._graphql(
+            q.MIRROR_MOTION,
+            {"motion_id": motion_id, "motion_name": name},
+            path="mirror_motion.motion",
+            return_type=Motion,
+            timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
+        )
+        if (
+            not isinstance(motion, dict)
+            or not isinstance(motion.get("id"), str)
+            or not motion["id"].strip()
+        ):
+            raise UthanaError(
+                502,
+                "The operation returned no motion ID and may have succeeded. "
+                "Inspect existing work before resubmitting.",
+                kind="uncertain",
+            )
+        return motion
+
+    def mirror_sync(
+        self,
+        motion_id: str,
+        name: str | None = None,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+    ) -> Motion:
+        """Create a left-to-right mirrored copy of a motion (sync)."""
+        return asyncio.run(self.mirror(motion_id, name, timeout=timeout))
+
     async def stitch(
         self,
         options: StitchInput,
