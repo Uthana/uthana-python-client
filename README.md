@@ -32,6 +32,16 @@ integrations share one implementation.
 - `motions.download_robot(character_id, motion_id, robot="unitree_g1", fps=30)` returns the motion as Unitree G1 CSV joint trajectories. The character ID selects access and download billing only; the output is always for the robot. The GPU retarget can take minutes, so the default read timeout is 660 seconds.
 - `motions.preview(..., format="apng")` returns the existing APNG preview.
   `motions.download_allowed(...)` checks eligibility without creating a download.
+- `itp.create(...)` and `itp.create_from_bytes(...)` check for a single still
+  PNG, JPEG, or WebP of at most 20 MiB and 20 megapixels before submitting a job.
+  An Ultra HDR JPEG with a gain map indexed in its Multi-Picture Format (MPF)
+  metadata counts as one still image.
+  Call `uthana.validate_pose_image(content)` or await `uthana.validate_pose_image_async(content)`
+  to run the same checks without a client.
+  Preflight checks the container and uses the host application's Pillow decode settings,
+  including its policy for incomplete image data. For Ultra HDR, it checks the gain map's
+  structure and decodes the primary image used for pose inference. The Uthana API makes the
+  final decision on accepting the image.
 - `motions.share(character_id, motion_id)` creates a **public** viewer link for people
   outside the organization. The owner already sees the motion at
   `https://uthana.com/app/play/<character_id>/<motion_id>` while logged in.
@@ -667,7 +677,7 @@ uthana_client = Uthana("your-api-key", domain="custom.example.com")
 
 ## Support
 
-- [Discord](https://discord.gg/PbMzMPSyTG) for community support
+- [Discord](https://discord.gg/X7p3QtMvg7) for community support
 - [support@uthana.com](mailto:support@uthana.com) or Slack for priority support
 
 ## License
