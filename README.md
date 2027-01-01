@@ -222,7 +222,7 @@ print(pose_id)
 
 `jobs.wait` returns only when the status is `FINISHED`. It raises `UthanaError` on `FAILED`. If polling times out or the result has no motion ID, inspect `await uthana_client.jobs.get(job_id)` before trying again.
 
-If you lose the submission response, check `uthana_client.jobs.list("ImageToPose")`. Reuse the request ID only with identical inputs. If the job reports “No person detected,” choose a clearer image and a new request ID.
+If you lose the submission response, check `await uthana_client.jobs.list("ImageToPose")`. Reuse the request ID only with identical inputs. If the job reports “No person detected,” choose a clearer image and a new request ID.
 
 See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses).
 
@@ -261,9 +261,9 @@ if edit.get("warning"):
     print(edit["warning"])
 ```
 
-The 15-minute limit only stops the client from waiting. To resume after a timeout or restart, pass the saved ID to `uthana_client.jobs.wait(job_id)`.
+The 15-minute limit only stops the client from waiting. To resume after a timeout or restart, pass the saved ID to `await uthana_client.jobs.wait(job_id)`.
 
-If you lost the ID or never got a response, use `uthana_client.jobs.list("MotionEdit")` to find recent edits. Compare submission times, then inspect a candidate with `uthana_client.jobs.get(job_id)`. A missing entry doesn’t prove the request failed. Submitting again can lead to a second charge.
+If you lost the ID or never got a response, use `await uthana_client.jobs.list("MotionEdit")` to find recent edits. Compare submission times, then inspect a candidate with `await uthana_client.jobs.get(job_id)`. A missing entry doesn’t prove the request failed. Submitting again can lead to a second charge.
 
 See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses).
 
@@ -378,7 +378,7 @@ mirrored = await uthana_client.motions.mirror(motion_id, name="Left-handed swing
 print(mirrored["id"])
 ```
 
-Use the returned motion ID to preview the copy. If you omit `name`, Uthana adds `(mirrored)` to the source name. If the response is lost, check `uthana_client.motions.list()` before paying for another copy. For synchronous code, use `motions.mirror_sync`.
+Use the returned motion ID to preview the copy. If you omit `name`, Uthana adds `(mirrored)` to the source name. If the response is lost, check `await uthana_client.motions.list()` before paying for another copy. For synchronous code, use `motions.mirror_sync`.
 
 See [uthana.com/pricing](https://uthana.com/pricing) for current rates.
 
