@@ -85,7 +85,11 @@ explicit byte limit, `kind="uncertain"` means the write may have completed, but 
 receipt could not be read. Do not automatically resubmit: inspect the job or asset
 using any known ID, reconcile with the host's saved request record, or ask support
 if no receipt is available. A query/media overflow remains `kind="response_too_large"`.
-Connection exceptions remain HTTPX exception types.
+For image-to-pose, edits, mirroring, and library copies, a lost response, a server
+error (HTTP 5xx), or an unconfirmed GraphQL result also raises `kind="uncertain"`.
+Check recent jobs for pose or edit requests and existing motions for mirrors or
+library copies before retrying. Connection and pool failures before submission
+remain HTTPX exceptions.
 
 Video uploads have a hard 200 MiB maximum, including byte snapshots and calls with `max_bytes=None`. A smaller `max_bytes` still applies. The API limits organizations without an active payment method or agreement to 50 MiB.
 

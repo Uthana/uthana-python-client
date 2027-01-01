@@ -753,7 +753,7 @@ async def test_pose_upload_snapshot(tmp_path: Path) -> None:
     "field", ["create_motion_edit_job", "mirror_motion", "create_text_to_motion"]
 )
 @pytest.mark.parametrize(
-    "failure", ["read", "gateway", "execution", "validation", "denied", "connect"]
+    "failure", ["read", "gateway", "malformed", "execution", "validation", "denied", "connect"]
 )
 async def test_paid_submission_outcomes(field: str, failure: str) -> None:
     calls = 0
@@ -766,6 +766,8 @@ async def test_paid_submission_outcomes(field: str, failure: str) -> None:
             raise httpx.ReadTimeout("lost", request=request)
         if failure == "connect":
             raise httpx.ConnectTimeout("not sent", request=request)
+        if failure == "malformed":
+            return httpx.Response(200, content=b"not-json")
         if failure == "gateway":
             return httpx.Response(502)
         if failure == "denied":
