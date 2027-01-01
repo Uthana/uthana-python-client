@@ -175,12 +175,10 @@ async def test_http_failures_are_structured_and_never_redirected_or_retried(stat
 
 async def test_huge_http_error_keeps_status_and_bounds_error_body():
     stream = ChunkedStream([b"x" * 65536] * 20)
-    client = make_client(
-        lambda request: httpx.Response(401, stream=stream), max_mutation_response_bytes=32
-    )
+    client = make_client(lambda request: httpx.Response(401, stream=stream), max_response_bytes=32)
     try:
         with pytest.raises(UthanaError) as error:
-            await client._graphql("mutation{}")
+            await client._graphql("query{}")
     finally:
         client.close()
     assert error.value.status_code == 401
@@ -477,5 +475,38 @@ async def test_trial_job_limit_preserves_429_envelope_without_replaying(is_multi
         assert error.value.response_data == envelope
         assert error.value.kind == "http"
         assert len(requests) == 1
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("limit", [None, 256])
+@pytest.mark.parametrize("extra", [-1, 0, 1])
+async def test_edit_error_receipt_at_byte_limit(limit, extra):
+    body = httpx.Response(
+        400,
+        json={
+            "data": {"create_motion_edit_job": {"job": {"id": "J1", "status": "READY"}}},
+            "errors": [{"message": "partial"}],
+        },
+    ).content.rjust((limit or 65536) + extra)
+    stream = ChunkedStream([body[:-1], body[-1:]])
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(400, stream=stream)
+
+    client = make_client(handler, max_mutation_response_bytes=limit)
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == 400
+        if extra > 0:
+            assert exc.value.response_data is None
+        else:
+            assert exc.value.response_data["job_id"] == "J1"
+        assert len(calls) == 1
+        assert stream.closed
     finally:
         client.close()
