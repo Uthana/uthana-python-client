@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+unset UTHANA_API_KEY
+
+# Even a local .env.local must not enable live API tests.
+export PYTHON_DOTENV_DISABLED=1
+uv sync --locked
+uv run --frozen ruff check src scripts tests
+uv run --frozen ruff format --check src scripts tests
+uv run --frozen mypy src scripts
+uv run --frozen pytest
+uv build --out-dir dist
