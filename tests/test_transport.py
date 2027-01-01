@@ -513,3 +513,18 @@ async def test_edit_error_receipt_at_byte_limit(limit, extra):
         assert stream.closed
     finally:
         client.close()
+
+
+async def test_non_strict_mutation_keeps_complete_error_in_bounded_prefix():
+    envelope = {"errors": [{"message": "Permission denied"}]}
+    content = httpx.Response(403, json=envelope).content.ljust(256)
+    client = make_client(
+        lambda request: httpx.Response(403, content=content), max_mutation_response_bytes=128
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.rename("m1", "Wave")
+        assert exc.value.kind == "http"
+        assert exc.value.response_data == envelope
+    finally:
+        client.close()

@@ -370,7 +370,9 @@ class Uthana:
                             response.status_code,
                             data.decode("utf-8", errors="replace"),
                             kind="http",
-                            response_data=None if truncated else self._error_response_data(data),
+                            response_data=None
+                            if strict_errors and truncated
+                            else self._error_response_data(data),
                             response_truncated=truncated,
                         )
                     return data
