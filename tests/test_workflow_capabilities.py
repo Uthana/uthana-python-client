@@ -936,3 +936,22 @@ async def test_malformed_data_prevents_confirmed_edit_rejection(data: object) ->
         assert exc.value.kind == "uncertain"
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("field", ["mirror_motion", "create_motion_edit_job"])
+@pytest.mark.parametrize("shape", ["absent", "root_null", "field_null"])
+async def test_paid_execution_rejection_requires_explicit_null(field: str, shape: str) -> None:
+    error = {"message": "Balance", "type": "InsufficientBalance", "path": [field]}
+    envelope: dict = {"errors": [error]}
+    if shape != "absent":
+        envelope["data"] = None if shape == "root_null" else {field: None}
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            if field == "mirror_motion":
+                await client.motions.mirror("m1")
+            else:
+                await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == ("uncertain" if shape == "absent" else "graphql")
+    finally:
+        client.close()

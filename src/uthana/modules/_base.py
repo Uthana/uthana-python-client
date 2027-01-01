@@ -52,7 +52,11 @@ def _unconfirmed(error: UthanaError, field: str) -> bool:
             return True
         if "path" not in item and "data" not in response:
             continue  # Variable validation failed before execution.
-        if item.get("path") != [field] or not isinstance(item.get("type"), str):
+        if (
+            "data" not in response
+            or item.get("path") != [field]
+            or not isinstance(item.get("type"), str)
+        ):
             return True
         if item["type"] not in (
             "LoginRequired",
