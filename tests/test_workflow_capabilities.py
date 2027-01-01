@@ -921,7 +921,7 @@ async def test_update_accepts_receipt_with_empty_errors() -> None:
         client.close()
 
 
-@pytest.mark.parametrize("data", [[], False, "invalid"])
+@pytest.mark.parametrize("data", [[], False, "invalid", {}, {"other": None}])
 async def test_malformed_data_prevents_confirmed_edit_rejection(data: object) -> None:
     error = {
         "message": "Balance",
