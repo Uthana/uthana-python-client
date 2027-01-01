@@ -47,6 +47,41 @@ def multipart(request: httpx.Request) -> tuple[dict, dict, bytes, str]:
     return json.loads(operation_bytes), json.loads(mapping_bytes), content, filename
 
 
+def test_edit_returns_job() -> None:
+    job = {"id": "j1", "status": "READY"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert "create_motion_edit_job(" in body["query"]
+        assert body["variables"] == {
+            "motion_id": "m1",
+            "prompt": "Wave higher",
+            "character_id": "c1",
+        }
+        return httpx.Response(200, json={"data": {"create_motion_edit_job": {"job": job}}})
+
+    client = client_for(handler)
+    assert client.motions.create_edit_job_sync("m1", " Wave higher ", character_id="c1") == job
+
+
+@pytest.mark.asyncio
+async def test_edit_rejects_invalid_prompt_and_handles_unconfirmed_job() -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": {"create_motion_edit_job": {"job": {}}}})
+
+    client = client_for(handler)
+    for prompt in [" ", "bad\x00", "a" * 2001]:
+        with pytest.raises(ValueError):
+            await client.motions.create_edit_job("m1", prompt)
+    with pytest.raises(UthanaError) as error:
+        await client.motions.create_edit_job("m1", "Wave higher")
+    assert error.value.kind == "uncertain"
+    assert len(requests) == 1
+
+
 @pytest.mark.asyncio
 async def test_motion_metadata_catalog_and_trim_contracts() -> None:
     requests = []

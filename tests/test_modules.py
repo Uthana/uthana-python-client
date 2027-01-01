@@ -400,6 +400,14 @@ async def test_list_locomotion_styles_empty_default() -> None:
 
 
 @pytest.mark.asyncio
+async def test_jobs_list_forwards_pose_filter() -> None:
+    client = _make_client()
+    client._graphql = AsyncMock(return_value=[])
+    await client.jobs.list(method="ImageToPose")
+    assert client._graphql.call_args.args[1] == {"method": "ImageToPose"}
+
+
+@pytest.mark.asyncio
 async def test_jobs_list_normalizes_timestamps() -> None:
     client = _make_client()
     client._graphql = AsyncMock(

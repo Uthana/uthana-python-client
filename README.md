@@ -190,6 +190,21 @@ print(result.motion_id, result.name, result.match_score)  # match_score: 1.0 = i
 
 Library search is a charged operation (`library-search-1.0`, billed per second of the returned clip; see [pricing](https://uthana.com/docs/api/pricing)), charged even when the match is weak. It returns one motion, not a list of candidates, and an unrelated result does not prove the library lacks a better clip. Sync variant: `uthana_client.ttm.library_search_sync(...)`.
 
+## Edit a motion
+
+Use an existing motion ID and a prompt of up to 2,000 characters. Pass `character_id` when the character’s proportions matter. Each saved edit creates a separate motion and incurs the [edit price](https://uthana.com/docs/api/capabilities/edit-motion), including saves with warnings.
+
+```python
+job = await uthana_client.motions.create_edit_job(
+    motion_id, "Raise the waving hand above the head. Keep the timing and foot placement.",
+)
+finished = await uthana_client.jobs.wait(job["id"], timeout_seconds=900)
+edit = finished["result"]["result"]
+print(edit["id"], edit.get("warning"))
+```
+
+For synchronous code use `create_edit_job_sync` and `jobs.wait_sync`. If a response is lost, [check the job before submitting again](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses). Each saved edit is billed separately.
+
 ## Text to motion 3.0 async job (ttm.create_job)
 
 `text-to-motion-3.0` runs as an async job and returns a job dict to poll — the same pattern as video-to-motion. Available to any account on the [pay-as-you-go plan](https://uthana.com/docs/api/pricing).

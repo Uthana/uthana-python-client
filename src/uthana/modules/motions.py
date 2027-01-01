@@ -23,6 +23,7 @@ from ..types import (
     DEFAULT_OUTPUT_FORMAT,
     AssetOrder,
     AssetSource,
+    Job,
     Motion,
     MotionDownloadRecord,
     MotionPage,
@@ -156,6 +157,42 @@ class MotionsModule(_BaseModule):
     def catalog_sync(self) -> dict:
         """Get the motion-viewer catalog and authenticated organization ID (sync)."""
         return asyncio.run(self.catalog())
+
+    async def create_edit_job(
+        self,
+        motion_id: str,
+        prompt: str,
+        *,
+        character_id: str | None = None,
+    ) -> Job:
+        """Submit a paid edit and keep the job ID to check progress."""
+        if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 2000 or "\x00" in prompt:
+            raise ValueError("Enter an edit of 1 to 2000 characters without NUL")
+        submission = await self._client._graphql(
+            q.CREATE_MOTION_EDIT_JOB,
+            {
+                "motion_id": motion_id,
+                "prompt": prompt.strip(),
+                "character_id": character_id,
+            },
+            path="create_motion_edit_job",
+        )
+        job = submission.get("job") if isinstance(submission, dict) else None
+        if not isinstance(job, dict) or not all(
+            isinstance(value, str) and value.strip() for value in (job.get("id"), job.get("status"))
+        ):
+            raise UthanaError(502, "Edit submission could not be confirmed", kind="uncertain")
+        return Job(id=job["id"], status=job["status"])
+
+    def create_edit_job_sync(
+        self,
+        motion_id: str,
+        prompt: str,
+        *,
+        character_id: str | None = None,
+    ) -> Job:
+        """Submit an edit and return the job for jobs.wait_sync()."""
+        return asyncio.run(self.create_edit_job(motion_id, prompt, character_id=character_id))
 
     async def trim(self, motion_id: str, start: float, end: float, name: str) -> Motion:
         """Create a trimmed motion from normalized start/end fractions without looping.

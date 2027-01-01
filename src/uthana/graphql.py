@@ -216,6 +216,20 @@ query MotionDownloads {
 }
 """
 
+    CREATE_MOTION_EDIT_JOB = """
+mutation CreateMotionEditJob(
+  $motion_id: ID!, $prompt: String!, $character_id: ID
+) {
+  create_motion_edit_job(
+    motion_id: $motion_id
+    prompt: $prompt
+    character_id: $character_id
+  ) {
+    job { id status }
+  }
+}
+"""
+
     GET_JOB = """
 query GetJob($job_id: String!) {
     job(job_id: $job_id) {
