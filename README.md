@@ -194,6 +194,33 @@ print(result.motion_id, result.name, result.match_score)
 
 Preview the copy using `result.motion_id`. For synchronous code, use `ttm.copy_from_library_sync`.
 
+## Image to pose
+
+Submit a single PNG, JPEG or WebP still up to 20 MiB and 20 megapixels. Poll the returned job for the saved motion ID. Pass that motion ID
+and the same character ID to the usual download operation. A successful pose costs $0.025.
+
+```python
+from uuid import uuid4
+
+request_id = str(uuid4())  # Save this with the image before submitting.
+job = await uthana_client.itp.create("pose.webp", character_id=character_id, request_id=request_id)
+job_id = job["id"]  # Save this ID with the request ID before polling.
+print("Pose job", job_id)
+finished = await uthana_client.jobs.wait(job_id)
+result = finished.get("result")
+pose = result.get("result") if isinstance(result, dict) else None
+pose_id = pose.get("id") if isinstance(pose, dict) else None
+if not isinstance(pose_id, str) or not pose_id.strip():
+    raise ValueError(f"Check job {job_id} before submitting another pose.")
+print(pose_id)
+```
+
+`jobs.wait` returns only when the status is `FINISHED`. It raises `UthanaError` on `FAILED`. If polling times out or the result has no motion ID, inspect `await uthana_client.jobs.get(job_id)` before trying again.
+
+If you lose the submission response, check `uthana_client.jobs.list("ImageToPose")`. Reuse the request ID only with identical inputs. If the job reports “No person detected,” choose a clearer image and a new request ID.
+
+See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses).
+
 ## Edit a motion
 
 To raise a character’s hand without changing the rest of a wave, tell Uthana what to change and what to keep. Pass the source motion’s ID and a prompt of up to 2,000 characters. Include `character_id` if the character’s proportions affect the edit.
@@ -767,21 +794,3 @@ For server-side asset search, ordering, and cursor pagination, see [Find charact
 See [Jobs and download history](docs/jobs-and-motion-history.md) for known-job polling and download history.
 
 See [Motion feedback](docs/motion-feedback.md) for readable votes, clearing and explicit favorites.
-
-### Image to pose
-
-Submit one still and poll the returned job for the saved motion ID. Pass that motion ID
-and the same character ID to the usual download operation. A successful pose costs $0.025.
-
-```python
-from uuid import uuid4
-
-request_id = str(uuid4())  # Save this with the image before submitting.
-job = await uthana_client.itp.create("pose.webp", character_id=character_id, request_id=request_id)
-finished = await uthana_client.jobs.wait(job["id"])
-print(finished["result"]["result"]["id"])
-```
-
-Use a single PNG, JPEG or WebP still up to 20 MiB and 20 megapixels. If you lose the response, check `uthana_client.jobs.list("ImageToPose")`. Reuse the request ID only with identical inputs. If the job reports “No person detected,” choose a clearer image and a new request ID.
-
-See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses).
