@@ -173,10 +173,11 @@ async def test_http_failures_are_structured_and_never_redirected_or_retried(stat
     assert error.value.response_data == envelope
 
 
-async def test_huge_http_error_keeps_status_and_bounds_error_body():
+@pytest.mark.parametrize("limit", [32, 65536])
+async def test_huge_http_error_keeps_status_and_bounds_error_body(limit):
     stream = ChunkedStream([b"x" * 65536] * 20)
     client = make_client(
-        lambda request: httpx.Response(401, stream=stream), max_mutation_response_bytes=32
+        lambda request: httpx.Response(401, stream=stream), max_mutation_response_bytes=limit
     )
     try:
         with pytest.raises(UthanaError) as error:
@@ -185,7 +186,7 @@ async def test_huge_http_error_keeps_status_and_bounds_error_body():
         client.close()
     assert error.value.status_code == 401
     assert error.value.kind == "http"
-    assert len(error.value.message) == 32
+    assert len(error.value.message) == limit
     assert stream.consumed == 1
     assert stream.closed
 

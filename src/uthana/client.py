@@ -266,6 +266,7 @@ class Uthana:
         *,
         max_bytes: int | None = None,
         mutating: bool = False,
+        strict_errors: bool = False,
         http_client: httpx.AsyncClient | None = None,
         deadline: float | None = None,
         **kwargs,
@@ -347,7 +348,7 @@ class Uthana:
                             remaining = error_limit - len(body)
                             body.extend(part[:remaining])
                             truncated = len(part) > remaining
-                            if truncated or (not mutating and len(body) == error_limit):
+                            if truncated or (not strict_errors and len(body) == error_limit):
                                 break
                         else:
                             if max_bytes is not None and len(part) > max_bytes - len(body):
@@ -472,20 +473,25 @@ class Uthana:
             kwargs["http_client"] = http_client
         if deadline is not None:
             kwargs["deadline"] = deadline
+        strict_errors = query in (
+            q.CREATE_MOTION_EDIT_JOB,
+            q.CREATE_IMAGE_TO_POSE,
+            q.LIBRARY_SEARCH,
+            q.MIRROR_MOTION,
+        )
         body = await self._request_bytes(
-            "POST", self.graphql_url, max_bytes=response_limit, mutating=mutating, **kwargs
+            "POST",
+            self.graphql_url,
+            max_bytes=response_limit,
+            mutating=mutating,
+            strict_errors=strict_errors,
+            **kwargs,
         )
         result = self._validate_graphql_response(
             self._error_response_data(body),
             200,
             mutating=mutating,
-            strict_errors=query
-            in (
-                q.CREATE_MOTION_EDIT_JOB,
-                q.CREATE_IMAGE_TO_POSE,
-                q.LIBRARY_SEARCH,
-                q.MIRROR_MOTION,
-            ),
+            strict_errors=strict_errors,
         )
         data = result["data"]
         if path is not None:
