@@ -757,6 +757,8 @@ The package ships an empty `py.typed` marker ([PEP 561](https://peps.python.org/
 
 ## Custom domain
 
+If you use a custom GraphQL endpoint, check its `create_character` arguments before upgrading to 0.11.0. File and byte uploads require `auto_rig_strip_namespace` and `auto_rig_feet_on_floor` in the schema even when you omit both options. An endpoint missing either argument rejects the upload during GraphQL validation. Update the endpoint before upgrading the client.
+
 Use a different API host by passing `domain=`:
 
 ```python
