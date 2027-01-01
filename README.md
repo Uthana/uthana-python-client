@@ -195,11 +195,23 @@ Library search is a charged operation (`library-search-1.0`, billed per second o
 Use an existing motion ID and a prompt of up to 2,000 characters. Pass `character_id` when the character’s proportions matter. Each saved edit creates a separate motion and incurs the [edit price](https://uthana.com/docs/api/capabilities/edit-motion), including saves with warnings.
 
 ```python
-job = await uthana_client.motions.create_edit_job(
-    motion_id, "Raise the waving hand above the head. Keep the timing and foot placement.",
-)
+from uthana import UthanaError
+
+try:
+    job = await uthana_client.motions.create_edit_job(
+        motion_id, "Raise the waving hand above the head. Keep the timing and foot placement.",
+    )
+except UthanaError as error:
+    if error.kind == "uncertain":
+        print("Check recent jobs before resubmitting. Another saved edit costs extra.")
+    raise
+
+# wait raises if the job fails. Keep the job ID if polling times out.
 finished = await uthana_client.jobs.wait(job["id"], timeout_seconds=900)
-edit = finished["result"]["result"]
+result = finished.get("result")
+edit = result.get("result") if isinstance(result, dict) else None
+if not isinstance(edit, dict) or not isinstance(edit.get("id"), str) or not edit["id"].strip():
+    raise ValueError(f"Check job {job['id']} for the saved motion ID.")
 print(edit["id"], edit.get("warning"))
 ```
 
