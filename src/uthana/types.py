@@ -29,11 +29,13 @@ class UthanaError(Error):
         kind: Literal["http", "graphql", "invalid_response", "response_too_large", "uncertain"]
         | None = None,
         response_data: dict | None = None,
+        response_truncated: bool = False,
     ):
         self.status_code = status_code
         self.message = message
         self.kind = kind
         self.response_data = response_data
+        self.response_truncated = response_truncated
         super().__init__(f"Uthana API error {status_code}: {message}")
 
 

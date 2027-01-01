@@ -338,37 +338,39 @@ class Uthana:
                         # Only this response has finished the HTTPX authorization flow.
                         policy_status = response.status_code
                     body = bytearray()
-                    limit = max_bytes
-                    if not response.is_success:
-                        limit = min(max_bytes, 65536) if max_bytes is not None else 65536
+                    # A partial HTTP error may hide a paid job receipt. Check for
+                    # overflow, including a separate chunk after an exact fit.
+                    truncated = False
+                    error_limit = min(max_bytes, 65536) if max_bytes is not None else 65536
                     async for part in response.aiter_bytes(chunk_size=65536):
-                        # A partial mutation error can hide a job receipt. At the exact
-                        # limit we still need EOF to distinguish a complete rejection.
-                        if not response.is_success and not mutating and limit is not None:
-                            body.extend(part[: limit - len(body)])
-                            if len(body) >= limit:
+                        if not response.is_success:
+                            remaining = error_limit - len(body)
+                            body.extend(part[:remaining])
+                            truncated = len(part) > remaining
+                            if truncated or (not mutating and len(body) == error_limit):
                                 break
-                            continue
-                        if limit is not None and len(part) > limit - len(body):
-                            raise UthanaError(
-                                response.status_code,
-                                (
-                                    "Mutation response exceeded the configured byte limit; "
-                                    "the operation may have succeeded. Inspect the result "
-                                    "before resubmitting."
-                                    if mutating
-                                    else "Response exceeded the configured byte limit"
-                                ),
-                                kind="uncertain" if mutating else "response_too_large",
-                            )
-                        body.extend(part)
+                        else:
+                            if max_bytes is not None and len(part) > max_bytes - len(body):
+                                raise UthanaError(
+                                    response.status_code,
+                                    (
+                                        "Mutation response exceeded the configured byte limit; "
+                                        "the operation may have succeeded. Inspect the result "
+                                        "before resubmitting."
+                                        if mutating
+                                        else "Response exceeded the configured byte limit"
+                                    ),
+                                    kind="uncertain" if mutating else "response_too_large",
+                                )
+                            body.extend(part)
                     data = bytes(body)
                     if not response.is_success:
                         raise UthanaError(
                             response.status_code,
                             data.decode("utf-8", errors="replace"),
                             kind="http",
-                            response_data=self._error_response_data(data),
+                            response_data=None if truncated else self._error_response_data(data),
+                            response_truncated=truncated,
                         )
                     return data
 

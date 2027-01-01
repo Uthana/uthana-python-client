@@ -175,10 +175,12 @@ async def test_http_failures_are_structured_and_never_redirected_or_retried(stat
 
 async def test_huge_http_error_keeps_status_and_bounds_error_body():
     stream = ChunkedStream([b"x" * 65536] * 20)
-    client = make_client(lambda request: httpx.Response(401, stream=stream), max_response_bytes=32)
+    client = make_client(
+        lambda request: httpx.Response(401, stream=stream), max_mutation_response_bytes=32
+    )
     try:
         with pytest.raises(UthanaError) as error:
-            await client._graphql("query{}")
+            await client._graphql("mutation{}")
     finally:
         client.close()
     assert error.value.status_code == 401
