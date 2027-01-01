@@ -472,7 +472,16 @@ class Uthana:
             "POST", self.graphql_url, max_bytes=response_limit, mutating=mutating, **kwargs
         )
         result = self._validate_graphql_response(
-            self._error_response_data(body), 200, mutating=mutating
+            self._error_response_data(body),
+            200,
+            mutating=mutating,
+            strict_errors=query
+            in (
+                q.CREATE_MOTION_EDIT_JOB,
+                q.CREATE_IMAGE_TO_POSE,
+                q.LIBRARY_SEARCH,
+                q.MIRROR_MOTION,
+            ),
         )
         data = result["data"]
         if path is not None:
@@ -490,9 +499,11 @@ class Uthana:
 
     @staticmethod
     def _validate_graphql_response(
-        result: object, status_code: int, *, mutating: bool = False
+        result: object, status_code: int, *, mutating: bool = False, strict_errors: bool = False
     ) -> dict:
-        if isinstance(result, dict) and (result.get("errors") or (mutating and "errors" in result)):
+        if isinstance(result, dict) and (
+            result.get("errors") or (strict_errors and "errors" in result)
+        ):
             raise UthanaError(
                 400,
                 f"GraphQL errors: {result['errors']}",

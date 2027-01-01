@@ -909,3 +909,13 @@ async def test_invalid_errors_with_edit_receipt_still_require_recovery(errors: o
         assert exc.value.response_data["job_id"] == "j1"
     finally:
         client.close()
+
+
+async def test_update_accepts_receipt_with_empty_errors() -> None:
+    motion = {"id": "m1", "name": "Wave"}
+    envelope = {"data": {"update_motion": {"motion": motion}}, "errors": []}
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        assert await client.motions.rename("m1", "Wave") == motion
+    finally:
+        client.close()
