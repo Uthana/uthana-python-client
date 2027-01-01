@@ -80,9 +80,20 @@ def paid_submission(field: str) -> Iterator[None]:
         status = (
             error.status_code if isinstance(error, UthanaError) and error.kind == "http" else 502
         )
+        response = error.response_data if isinstance(error, UthanaError) else None
+        if response is not None and field in ("create_motion_edit_job", "create_image_to_pose"):
+            # Only trust IDs in the submitted field, never a top-level provider value.
+            response = response.copy()
+            response.pop("job_id", None)
+            data = response.get("data")
+            submission = data.get(field) if isinstance(data, dict) else None
+            job = submission.get("job") if isinstance(submission, dict) else None
+            job_id = job.get("id") if isinstance(job, dict) else None
+            if isinstance(job_id, str) and job_id.strip():
+                response["job_id"] = job_id
         raise UthanaError(
             status,
             "Submission was not confirmed. Check existing jobs or motions before resubmitting.",
             kind="uncertain",
-            response_data=error.response_data if isinstance(error, UthanaError) else None,
+            response_data=response,
         ) from error

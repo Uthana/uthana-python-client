@@ -869,3 +869,22 @@ async def test_missing_edit_status_preserves_job_id(status: object) -> None:
         assert exc.value.response_data == {"job_id": "j1"}
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("job_id", ["j1", None, " ", 7])
+async def test_edit_recovery_uses_only_the_returned_job(job_id: object) -> None:
+    envelope = {
+        "job_id": "unrelated",
+        "data": {"create_motion_edit_job": {"job": {"id": job_id}}},
+        "errors": [{"message": "failed", "path": ["create_motion_edit_job", "job", "status"]}],
+    }
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        result = exc.value.response_data
+        assert result["data"] == envelope["data"] and result["errors"] == envelope["errors"]
+        assert result.get("job_id") == ("j1" if job_id == "j1" else None)
+    finally:
+        client.close()
