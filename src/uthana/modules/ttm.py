@@ -20,7 +20,7 @@ from ..types import (
     UthanaError,
 )
 from ..utils import normalize_model_name
-from ._base import _BaseModule
+from ._base import _BaseModule, paid_submission
 
 
 class TtmModule(_BaseModule):
@@ -98,9 +98,10 @@ class TtmModule(_BaseModule):
         prove the library lacks a better clip.
         """
         variables = {"prompt": prompt, "character_id": character_id}
-        data: object = await self._client._graphql(
-            q.LIBRARY_SEARCH, variables, path="create_text_to_motion"
-        )
+        with paid_submission("create_text_to_motion"):
+            data: object = await self._client._graphql(
+                q.LIBRARY_SEARCH, variables, path="create_text_to_motion"
+            )
         motion = data.get("motion") if isinstance(data, dict) else None
         motion_id = motion.get("id") if isinstance(motion, dict) else None
         if not isinstance(motion_id, str) or not motion_id.strip():

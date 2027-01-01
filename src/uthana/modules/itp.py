@@ -5,41 +5,12 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import httpx
-
 from ..graphql import q
 from ..pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image_async
 from ..types import Job, UthanaError
-from ._base import _BaseModule
+from ._base import _BaseModule, paid_submission
 
 MAX_MOTION_NAME_CHARACTERS = 200
-
-
-def _has_unconfirmed_result(error: UthanaError) -> bool:
-    if error.kind == "http":
-        return error.status_code >= 500
-    if error.kind != "graphql" or error.response_data is None:
-        return False
-    has_execution_data = "data" in error.response_data
-    data = error.response_data.get("data")
-    has_mutation_data = isinstance(data, dict) and data.get("create_image_to_pose") is not None
-    errors = error.response_data.get("errors")
-    if not isinstance(errors, list):
-        return has_execution_data
-    for item in errors:
-        if not isinstance(item, dict):
-            if has_execution_data:
-                return True
-            continue
-        path = item.get("path")
-        is_rejection = (
-            not has_mutation_data
-            and path == ["create_image_to_pose"]
-            and item.get("type") == "PoseImageError"
-        )
-        if (has_execution_data or "path" in item) and not is_rejection:
-            return True
-    return False
 
 
 class ItpModule(_BaseModule):
@@ -94,7 +65,7 @@ class ItpModule(_BaseModule):
             motion_name = (
                 stem if stem.strip() and len(stem) <= MAX_MOTION_NAME_CHARACTERS else "pose"
             )
-        try:
+        with paid_submission("create_image_to_pose"):
             job = await self._client._graphql(
                 q.CREATE_IMAGE_TO_POSE,
                 {
@@ -107,21 +78,6 @@ class ItpModule(_BaseModule):
                 path="create_image_to_pose.job",
                 return_type=Job,
             )
-        except (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError):
-            raise
-        except (httpx.TransportError, httpx.DecodingError, UthanaError) as error:
-            if isinstance(error, UthanaError) and not _has_unconfirmed_result(error):
-                raise
-            status_code = (
-                error.status_code
-                if isinstance(error, UthanaError) and error.kind == "http"
-                else 502
-            )
-            raise UthanaError(
-                status_code,
-                "Pose submission was not confirmed. Check existing pose jobs before resubmitting.",
-                kind="uncertain",
-            ) from error
         job_id = job.get("id") if isinstance(job, dict) else None
         if not isinstance(job_id, str) or not job_id.strip():
             raise UthanaError(

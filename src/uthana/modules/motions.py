@@ -35,7 +35,7 @@ from ..types import (
     UthanaCharacters,
     UthanaError,
 )
-from ._base import _BaseModule
+from ._base import _BaseModule, paid_submission
 
 # The backend waits up to 600 seconds for the GPU robot retarget job before it responds.
 ROBOT_DOWNLOAD_TIMEOUT = httpx.Timeout(660.0, connect=15.0)
@@ -168,15 +168,16 @@ class MotionsModule(_BaseModule):
         """Submit a paid edit and keep the job ID to check progress."""
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 2000 or "\x00" in prompt:
             raise ValueError("Enter an edit of 1 to 2000 characters without NUL")
-        submission = await self._client._graphql(
-            q.CREATE_MOTION_EDIT_JOB,
-            {
-                "motion_id": motion_id,
-                "prompt": prompt.strip(),
-                "character_id": character_id,
-            },
-            path="create_motion_edit_job",
-        )
+        with paid_submission("create_motion_edit_job"):
+            submission = await self._client._graphql(
+                q.CREATE_MOTION_EDIT_JOB,
+                {
+                    "motion_id": motion_id,
+                    "prompt": prompt.strip(),
+                    "character_id": character_id,
+                },
+                path="create_motion_edit_job",
+            )
         job = submission.get("job") if isinstance(submission, dict) else None
         if not isinstance(job, dict) or not all(
             isinstance(value, str) and value.strip() for value in (job.get("id"), job.get("status"))
@@ -239,13 +240,14 @@ class MotionsModule(_BaseModule):
             raise ValueError("motion_id must be a non-empty string")
         if name is not None and (not isinstance(name, str) or not name.strip()):
             raise ValueError("name must be a non-empty string when provided")
-        motion = await self._client._graphql(
-            q.MIRROR_MOTION,
-            {"motion_id": motion_id, "motion_name": name},
-            path="mirror_motion.motion",
-            return_type=Motion,
-            timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
-        )
+        with paid_submission("mirror_motion"):
+            motion = await self._client._graphql(
+                q.MIRROR_MOTION,
+                {"motion_id": motion_id, "motion_name": name},
+                path="mirror_motion.motion",
+                return_type=Motion,
+                timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
+            )
         if (
             not isinstance(motion, dict)
             or not isinstance(motion.get("id"), str)

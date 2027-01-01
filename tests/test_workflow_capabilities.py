@@ -747,3 +747,87 @@ async def test_pose_upload_snapshot(tmp_path: Path) -> None:
         "id": "job1"
     }
     client.close()
+
+
+@pytest.mark.parametrize(
+    "field", ["create_motion_edit_job", "mirror_motion", "create_text_to_motion"]
+)
+@pytest.mark.parametrize(
+    "failure", ["read", "gateway", "execution", "validation", "denied", "connect"]
+)
+async def test_paid_submission_outcomes(field: str, failure: str) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert field in json.loads(request.content)["query"]
+        if failure == "read":
+            raise httpx.ReadTimeout("lost", request=request)
+        if failure == "connect":
+            raise httpx.ConnectTimeout("not sent", request=request)
+        if failure == "gateway":
+            return httpx.Response(502)
+        if failure == "denied":
+            return httpx.Response(
+                200,
+                json={
+                    "data": None,
+                    "errors": [
+                        {"message": "denied", "type": "UserAccessRequired", "path": [field]}
+                    ],
+                },
+            )
+        if failure == "validation":
+            return httpx.Response(200, json={"errors": [{"message": "invalid variable"}]})
+        result = "job" if field == "create_motion_edit_job" else "motion"
+        return httpx.Response(
+            200, json={"data": None, "errors": [{"message": "lost", "path": [field, result, "id"]}]}
+        )
+
+    client = client_for(handler)
+    try:
+        with pytest.raises(httpx.ConnectTimeout if failure == "connect" else UthanaError) as exc:
+            if field == "mirror_motion":
+                await client.motions.mirror("m1")
+            elif field == "create_motion_edit_job":
+                await client.motions.create_edit_job("m1", "wave")
+            else:
+                await client.ttm.copy_from_library("wave")
+        if failure != "connect":
+            assert exc.value.kind == (
+                "graphql" if failure in ("validation", "denied") else "uncertain"
+            )
+        assert calls == 1
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("bound", [None, 100])
+@pytest.mark.parametrize("strip", [True, False])
+async def test_character_rig_options(tmp_path: Path, bound: int | None, strip: bool) -> None:
+    path = tmp_path / "mesh.glb"
+    path.write_bytes(b"glTF" + b"0" * 30)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        operation = multipart(request)[0]
+        for key, expected in (
+            ("auto_rig_strip_namespace", strip),
+            ("auto_rig_feet_on_floor", not strip),
+        ):
+            assert operation["variables"][key] is expected
+            assert f"{key}: ${key}" in operation["query"]
+        return httpx.Response(
+            200, json={"data": {"create_character": {"character": {"id": "c1", "name": "mesh"}}}}
+        )
+
+    client = client_for(handler)
+    try:
+        await client.characters.create_from_file(
+            str(path),
+            max_bytes=bound,
+            auto_rig_strip_namespace=strip,
+            auto_rig_feet_on_floor=not strip,
+        )
+    finally:
+        client.close()

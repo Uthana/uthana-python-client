@@ -167,7 +167,7 @@ async def test_graphql_errors_are_not_hidden_by_motion_receipt_guard(operation):
     try:
         with pytest.raises(UthanaError) as error:
             await invocation(client, operation, False, {})
-        assert error.value.kind == "graphql"
+        assert error.value.kind == ("uncertain" if operation == "mirror" else "graphql")
         assert error.value.response_data == envelope
         assert len(calls) == 1
     finally:
