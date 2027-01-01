@@ -81,8 +81,7 @@ class CharactersModule(_BaseModule):
                         http_client=http_client,
                     )
                     data = await self._client._graphql(
-                        q.CREATE_CHARACTER,
-                        variables,
+                        *q.create_character(variables),
                         upload=(f"{source_name}.{ext}", source),
                         timeout=timeout,
                         http_client=http_client,
@@ -179,8 +178,7 @@ class CharactersModule(_BaseModule):
                 "character_mesh", len(content), timeout=timeout, http_client=http_client
             )
             data = await self._client._graphql(
-                q.CREATE_CHARACTER,
-                variables,
+                *q.create_character(variables),
                 upload=(filename, content),
                 timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
                 http_client=http_client,

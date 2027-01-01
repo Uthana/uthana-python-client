@@ -312,8 +312,6 @@ async def test_character_snapshot_warning_name_and_timeout() -> None:
         "auto_rig_front_facing": True,
         "rerig_target": "humanoid",
         "include_fingers": True,
-        "auto_rig_strip_namespace": None,
-        "auto_rig_feet_on_floor": None,
     }
     assert "message" in operation["query"]
     assert request.extensions["timeout"]["read"] == 360
@@ -806,8 +804,11 @@ async def test_paid_submission_outcomes(field: str, failure: str) -> None:
 
 
 @pytest.mark.parametrize("bound", [None, 100])
-@pytest.mark.parametrize("strip", [True, False])
-async def test_character_rig_options(tmp_path: Path, bound: int | None, strip: bool) -> None:
+@pytest.mark.parametrize("strip", [None, True, False])
+@pytest.mark.parametrize("floor", [None, True, False])
+async def test_character_rig_options(
+    tmp_path: Path, bound: int | None, strip: bool | None, floor: bool | None
+) -> None:
     path = tmp_path / "mesh.glb"
     path.write_bytes(b"glTF" + b"0" * 30)
 
@@ -815,8 +816,13 @@ async def test_character_rig_options(tmp_path: Path, bound: int | None, strip: b
         operation = multipart(request)[0]
         for key, expected in (
             ("auto_rig_strip_namespace", strip),
-            ("auto_rig_feet_on_floor", not strip),
+            ("auto_rig_feet_on_floor", floor),
         ):
+            if expected is None:
+                assert key not in operation["variables"]
+                assert key not in operation["query"]
+                continue
+            assert f"${key}: Boolean" in operation["query"]
             assert operation["variables"][key] is expected
             assert f"{key}: ${key}" in operation["query"]
         return httpx.Response(
@@ -829,7 +835,7 @@ async def test_character_rig_options(tmp_path: Path, bound: int | None, strip: b
             str(path),
             max_bytes=bound,
             auto_rig_strip_namespace=strip,
-            auto_rig_feet_on_floor=not strip,
+            auto_rig_feet_on_floor=floor,
         )
     finally:
         client.close()
