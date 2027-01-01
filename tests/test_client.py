@@ -12,6 +12,7 @@
 
 import asyncio
 import os
+import secrets
 import time
 from pathlib import Path
 
@@ -38,6 +39,10 @@ requires_long_tests = pytest.mark.skipif(
 )
 
 USE_DOMAIN = os.environ.get("UTHANA_DOMAIN")  # e.g. set for non-production
+
+
+def append_cache_buster(name: str) -> str:
+    return f"{name}-{secrets.token_hex(4)}"  # 8 hex chars
 
 
 @pytest.fixture(scope="module")
@@ -78,7 +83,9 @@ def test_create_text_to_motion_vqvae_v1_fbx(client: Uthana) -> None:
 
 @requires_api_key
 def test_create_character_glb(client: Uthana) -> None:
-    output = client.characters.create_from_file_sync(str(FIXTURES_DIR / "pig.glb"))
+    output = client.characters.create_from_file_sync(
+        str(FIXTURES_DIR / "pig.glb"), name=append_cache_buster("pig")
+    )
 
     assert output.character_id
     assert output.url
@@ -92,7 +99,9 @@ def test_create_character_glb(client: Uthana) -> None:
 @pytest.mark.smoke
 @requires_api_key
 def test_create_character_fbx(client: Uthana) -> None:
-    output = client.characters.create_from_file_sync(str(FIXTURES_DIR / "wrestler.fbx"))
+    output = client.characters.create_from_file_sync(
+        str(FIXTURES_DIR / "wrestler.fbx"), name=append_cache_buster("wrestler")
+    )
 
     assert output.character_id
     assert output.url
@@ -155,7 +164,9 @@ async def test_create_text_to_motion_diffusion_v2_glb_async(client: Uthana) -> N
 @requires_api_key
 @pytest.mark.asyncio
 async def test_create_character_glb_async(client: Uthana) -> None:
-    output = await client.characters.create_from_file(str(FIXTURES_DIR / "pig.glb"))
+    output = await client.characters.create_from_file(
+        str(FIXTURES_DIR / "pig.glb"), name=append_cache_buster("async_pig")
+    )
 
     assert output.character_id
     assert output.url
@@ -168,8 +179,27 @@ async def test_create_character_glb_async(client: Uthana) -> None:
 
 @requires_api_key
 @pytest.mark.asyncio
+async def test_create_character_glb_async_feet_on_floor(client: Uthana) -> None:
+    output = await client.characters.create_from_file(
+        str(FIXTURES_DIR / "icegoblin.glb"),
+        name=append_cache_buster("icegoblin"),
+        auto_rig_feet_on_floor=True,
+    )
+
+    assert output.character_id
+    assert output.url
+
+    ARTIFACTS_DIR.mkdir(exist_ok=True)
+    data = await client.characters.download(output.character_id, output_format="glb")
+    (ARTIFACTS_DIR / "async_icegoblin_rigged_feet_on_floor.glb").write_bytes(data)
+
+
+@requires_api_key
+@pytest.mark.asyncio
 async def test_create_character_fbx_async(client: Uthana) -> None:
-    output = await client.characters.create_from_file(str(FIXTURES_DIR / "wrestler.fbx"))
+    output = await client.characters.create_from_file(
+        str(FIXTURES_DIR / "wrestler.fbx"), name=append_cache_buster("async_wrestler")
+    )
 
     assert output.character_id
     assert output.url

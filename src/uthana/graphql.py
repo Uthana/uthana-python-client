@@ -82,7 +82,9 @@ mutation CreateCharacter(
     $auto_rig: Boolean,
     $auto_rig_front_facing: Boolean,
     $rerig_target: String,
-    $include_fingers: Boolean
+    $include_fingers: Boolean,
+    $auto_rig_strip_namespace: Boolean,
+    $auto_rig_feet_on_floor: Boolean
 ) {
     create_character(
         name: $name,
@@ -90,7 +92,9 @@ mutation CreateCharacter(
         auto_rig: $auto_rig,
         auto_rig_front_facing: $auto_rig_front_facing,
         rerig_target: $rerig_target,
-        include_fingers: $include_fingers
+        include_fingers: $include_fingers,
+        auto_rig_strip_namespace: $auto_rig_strip_namespace,
+        auto_rig_feet_on_floor: $auto_rig_feet_on_floor
     ) {
         character {
             id
