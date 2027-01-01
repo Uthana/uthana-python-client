@@ -895,3 +895,17 @@ def test_library_search_sync_honors_async_override() -> None:
     with patch.object(client.ttm, "library_search", new_callable=AsyncMock) as search:
         assert client.ttm.library_search_sync("wave", character_id="cAva") is search.return_value
         search.assert_awaited_once_with("wave", character_id="cAva")
+
+
+@pytest.mark.parametrize("errors", [False, None, {}, [], "", 0])
+async def test_invalid_errors_with_edit_receipt_still_require_recovery(errors: object) -> None:
+    job = {"id": "j1", "status": "QUEUED"}
+    envelope = {"data": {"create_motion_edit_job": {"job": job}}, "errors": errors}
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.response_data["job_id"] == "j1"
+    finally:
+        client.close()

@@ -492,7 +492,7 @@ class Uthana:
     def _validate_graphql_response(
         result: object, status_code: int, *, mutating: bool = False
     ) -> dict:
-        if isinstance(result, dict) and result.get("errors"):
+        if isinstance(result, dict) and (result.get("errors") or (mutating and "errors" in result)):
             raise UthanaError(
                 400,
                 f"GraphQL errors: {result['errors']}",
