@@ -29,7 +29,7 @@ class UthanaError(Error):
         kind: Literal["http", "graphql", "invalid_response", "response_too_large", "uncertain"]
         | None = None,
         response_data: dict | None = None,
-        response_truncated: bool = False,
+        response_truncated: bool | None = None,
     ):
         self.status_code = status_code
         self.message = message

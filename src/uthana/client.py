@@ -341,14 +341,17 @@ class Uthana:
                     body = bytearray()
                     # A partial HTTP error may hide a paid job receipt. Check for
                     # overflow, including a separate chunk after an exact fit.
-                    truncated = False
+                    truncated: bool | None = False
                     error_limit = min(max_bytes, 65536) if max_bytes is not None else 65536
                     async for part in response.aiter_bytes(chunk_size=65536):
                         if not response.is_success:
                             remaining = error_limit - len(body)
                             body.extend(part[:remaining])
-                            truncated = len(part) > remaining
-                            if truncated or (not strict_errors and len(body) == error_limit):
+                            if len(part) > remaining:
+                                truncated = True
+                                break
+                            if not strict_errors and len(body) == error_limit:
+                                truncated = None  # Stop without waiting for EOF.
                                 break
                         else:
                             if max_bytes is not None and len(part) > max_bytes - len(body):

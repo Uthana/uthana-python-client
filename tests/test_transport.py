@@ -186,6 +186,7 @@ async def test_huge_http_error_keeps_status_and_bounds_error_body(limit):
         client.close()
     assert error.value.status_code == 401
     assert error.value.kind == "http"
+    assert error.value.response_truncated is (None if limit == 65536 else True)
     assert len(error.value.message) == limit
     assert stream.consumed == 1
     assert stream.closed
