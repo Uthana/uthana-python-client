@@ -21,16 +21,12 @@ Apply these conventions to new code and the code you change. Preserve published 
 
 ## Verification and review
 
-Use the checked-in Ruff configuration (100-character lines), mypy, and pytest:
+Run `bin/verify` from the repository root before pushing. CI uses the same command. The command disables dotenv loading and unsets the API key. Live integration tests require a separate, explicitly authorized run.
 
-```sh
-uv sync --locked
-uv run --locked ruff check src scripts tests
-uv run --locked ruff format --check src scripts tests
-uv run --locked mypy src scripts
-uv run --locked pytest
-uv build --clear
-```
+- Run focused tests while editing. Check related callers and equivalent operations for the same failure.
+- Batch related fixes. Run the full command on the final changes, wait for it to finish and check the exit status before pushing. Rerun after any further changes.
+- Check CI on the pushed commit before requesting hosted review. Local verification covers one environment. CI verifies the configured runtime.
+- Inspect a failed job and its logs before retrying. Fix deterministic failures first. Report verification gaps explicitly.
 
 Keep tests offline and deterministic. Live tests must be explicitly configured; do not make paid calls as routine verification. There is no configured coverage-percentage gate to invent or lower. For documentation-only changes, validate examples, links, and formatting; executable changes require relevant regression tests and the normal checks.
 
