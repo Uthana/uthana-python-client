@@ -955,3 +955,22 @@ async def test_paid_execution_rejection_requires_explicit_null(field: str, shape
         assert exc.value.kind == ("uncertain" if shape == "absent" else "graphql")
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        ({"data": None}, "uncertain"),
+        ({"data": {"create_motion_edit_job": None}}, "uncertain"),
+        ({"message": "Bad request"}, "http"),
+    ],
+)
+async def test_http_rejection_without_graphql_errors(body: dict, kind: str) -> None:
+    client = client_for(lambda request: httpx.Response(400, json=body))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == kind
+        assert exc.value.status_code == 400
+    finally:
+        client.close()

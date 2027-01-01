@@ -39,7 +39,7 @@ def _unconfirmed(error: UthanaError, field: str) -> bool:
     if data is not None and data != {field: None}:
         return True
     if "errors" not in response:
-        return False
+        return "data" in response
     errors = response["errors"]
     if not isinstance(errors, list) or not errors:
         return True
