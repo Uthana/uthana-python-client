@@ -888,3 +888,10 @@ async def test_edit_recovery_uses_only_the_returned_job(job_id: object) -> None:
         assert result.get("job_id") == ("j1" if job_id == "j1" else None)
     finally:
         client.close()
+
+
+def test_library_search_sync_honors_async_override() -> None:
+    client = client_for(lambda request: pytest.fail("Unexpected billable submission"))
+    with patch.object(client.ttm, "library_search", new_callable=AsyncMock) as search:
+        assert client.ttm.library_search_sync("wave", character_id="cAva") is search.return_value
+        search.assert_awaited_once_with("wave", character_id="cAva")

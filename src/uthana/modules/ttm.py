@@ -147,7 +147,7 @@ class TtmModule(_BaseModule):
         self, prompt: str, *, character_id: str | None = None
     ) -> LibrarySearchResult:
         """Compatibility alias for copy_from_library_sync; this copies a motion and is charged."""
-        return self.copy_from_library_sync(prompt, character_id=character_id)
+        return asyncio.run(self.library_search(prompt, character_id=character_id))
 
     async def create_job(
         self,
