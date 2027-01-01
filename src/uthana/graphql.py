@@ -80,8 +80,6 @@ mutation CreateTextToMotion(
         """Only require schema support for rig options the caller requested."""
         options = ("auto_rig_strip_namespace", "auto_rig_feet_on_floor")
         supplied = [key for key in options if variables.get(key) is not None]
-        declarations = "".join(f", ${key}: Boolean" for key in supplied)
-        arguments = "".join(f", {key}: ${key}" for key in supplied)
         query = """
 mutation CreateCharacter(
     $name: String!,
@@ -89,7 +87,8 @@ mutation CreateCharacter(
     $auto_rig: Boolean,
     $auto_rig_front_facing: Boolean,
     $rerig_target: String,
-    $include_fingers: Boolean%s
+    $include_fingers: Boolean,
+    %(declarations)s
 ) {
     create_character(
         name: $name,
@@ -97,7 +96,8 @@ mutation CreateCharacter(
         auto_rig: $auto_rig,
         auto_rig_front_facing: $auto_rig_front_facing,
         rerig_target: $rerig_target,
-        include_fingers: $include_fingers%s
+        include_fingers: $include_fingers,
+        %(arguments)s
     ) {
         character {
             id
@@ -107,7 +107,10 @@ mutation CreateCharacter(
         message
     }
 }
-""" % (declarations, arguments)
+""" % {
+            "declarations": ",\n    ".join(f"${key}: Boolean" for key in supplied),
+            "arguments": ",\n        ".join(f"{key}: ${key}" for key in supplied),
+        }
         return query, {k: v for k, v in variables.items() if k not in options or v is not None}
 
     CREATE_IMAGE_TO_POSE = """
