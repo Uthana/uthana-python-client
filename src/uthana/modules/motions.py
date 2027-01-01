@@ -179,11 +179,20 @@ class MotionsModule(_BaseModule):
                 path="create_motion_edit_job",
             )
         job = submission.get("job") if isinstance(submission, dict) else None
-        if not isinstance(job, dict) or not all(
-            isinstance(value, str) and value.strip() for value in (job.get("id"), job.get("status"))
-        ):
+        if not isinstance(job, dict):
+            job = {}
+        job_id = job.get("id")
+        if not isinstance(job_id, str) or not job_id.strip():
             raise UthanaError(502, "Edit submission could not be confirmed", kind="uncertain")
-        return Job(id=job["id"], status=job["status"])
+        status = job.get("status")
+        if not isinstance(status, str) or not status.strip():
+            raise UthanaError(
+                502,
+                "Edit status was missing. Poll the returned job ID before resubmitting.",
+                kind="uncertain",
+                response_data={"job_id": job_id},
+            )
+        return Job(id=job_id, status=status)
 
     def create_edit_job_sync(
         self,

@@ -854,3 +854,18 @@ async def test_invalid_paid_error_response_is_uncertain(status: int, errors: obj
         assert exc.value.kind == "uncertain"
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("status", [None, " ", 1])
+async def test_missing_edit_status_preserves_job_id(status: object) -> None:
+    job = {"id": "j1", "status": status}
+    client = client_for(
+        lambda request: httpx.Response(200, json={"data": {"create_motion_edit_job": {"job": job}}})
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.response_data == {"job_id": "j1"}
+    finally:
+        client.close()

@@ -207,7 +207,11 @@ try:
     )
 except UthanaError as error:
     if error.kind == "uncertain":
-        print("Check recent jobs before resubmitting. Another saved edit costs extra.")
+        job_id = (error.response_data or {}).get("job_id")
+        if job_id:
+            print("Check this job before resubmitting:", job_id)
+        else:
+            print("Check recent jobs before resubmitting. Another saved edit costs extra.")
     raise
 
 # wait raises if the job fails. Keep the job ID if polling times out.
