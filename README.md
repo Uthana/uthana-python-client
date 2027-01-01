@@ -198,7 +198,7 @@ Preview the copy using `result.motion_id`. For synchronous code, use `ttm.copy_f
 
 To raise a character’s hand without changing the rest of a wave, tell Uthana what to change and what to keep. Pass the source motion’s ID and a prompt of up to 2,000 characters. Include `character_id` if the character’s proportions affect the edit.
 
-Uthana keeps the original and [charges for each saved edit](https://uthana.com/docs/api/capabilities/edit-motion), even if it comes with a warning. Save the job ID as soon as you get it. You’ll use it to find the new motion.
+Uthana keeps the original and [charges for each saved edit](https://uthana.com/docs/api/capabilities/edit-motion), even if it comes with a warning. Record the printed job ID so you can resume after a restart. In an app, save `job["id"]` alongside the source motion ID in your database before polling.
 
 ```python
 from uthana import UthanaError
@@ -227,7 +227,9 @@ if edit.get("warning"):
     print(edit["warning"])
 ```
 
-The 15-minute limit in this example controls how long the client waits. If it times out, resume polling with `uthana_client.jobs.wait(job["id"])`. If you lost the submission response, look for the job with `uthana_client.jobs.list("MotionEdit")` before submitting another paid edit.
+The 15-minute limit only stops the client from waiting. To resume after a timeout or restart, pass the saved ID to `uthana_client.jobs.wait(job_id)`.
+
+If you lost the ID or never got a response, use `uthana_client.jobs.list("MotionEdit")` to find recent edits. Compare submission times, then inspect a candidate with `uthana_client.jobs.get(job_id)`. A missing entry doesn’t prove the request failed. Submitting again can lead to a second charge.
 
 See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses).
 
