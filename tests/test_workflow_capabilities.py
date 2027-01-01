@@ -980,3 +980,14 @@ async def test_http_rejection_without_graphql_errors(body: dict, kind: str) -> N
         assert exc.value.status_code == 400
     finally:
         client.close()
+
+
+async def test_edit_request_timeout_is_uncertain() -> None:
+    client = client_for(lambda request: httpx.Response(408, text="Request timeout"))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == 408
+    finally:
+        client.close()

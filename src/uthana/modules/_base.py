@@ -30,7 +30,7 @@ _CONFIRMED_REJECTIONS = {
 
 
 def _unconfirmed(error: UthanaError, field: str) -> bool:
-    if error.kind == "http" and error.status_code >= 500:
+    if error.kind == "http" and (error.status_code == 408 or error.status_code >= 500):
         return True
     response = error.response_data
     if error.kind not in ("graphql", "http") or response is None:
