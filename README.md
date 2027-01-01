@@ -185,18 +185,20 @@ asyncio.run(text_to_motion())
 
 ### Copy a matching library motion (ttm.copy_from_library)
 
-Find the existing Uthana library motion that best matches a prompt instead of generating a new one. The search covers Uthana's shared motion library and your organization's labeled motions, picks the single closest clip by meaning, and copies it into your organization as a new motion you can preview, retarget and download like any other.
+Use `ttm.copy_from_library` when you want an existing clip. It searches Uthana’s shared library and your organization’s labeled motions, then saves the closest match in your organization. You [pay per second](https://uthana.com/docs/api/pricing) for that one clip, even if the match is poor.
 
 ```python
 result = await uthana_client.ttm.copy_from_library("a person stepping back to block", character_id=UthanaCharacters.manny)
-print(result.motion_id, result.name, result.match_score)  # match_score: 1.0 = identical description
+print(result.motion_id, result.name, result.match_score)
 ```
 
-Copying a library motion is a charged operation (`library-search-1.0`, billed per second of the returned clip; see [pricing](https://uthana.com/docs/api/pricing)), charged even when the match is weak. It returns one motion, not a list of candidates, and an unrelated result does not prove the library lacks a better clip. Sync variant: `uthana_client.ttm.copy_from_library_sync(...)`.
+Preview the copy using `result.motion_id`. For synchronous code, use `ttm.copy_from_library_sync`.
 
 ## Edit a motion
 
-Use an existing motion ID and a prompt of up to 2,000 characters. Pass `character_id` when the character’s proportions matter. Each saved edit creates a separate motion and incurs the [edit price](https://uthana.com/docs/api/capabilities/edit-motion), including saves with warnings.
+To raise a character’s hand without changing the rest of a wave, tell Uthana what to change and what to keep. Pass the source motion’s ID and a prompt of up to 2,000 characters. Include `character_id` if the character’s proportions affect the edit.
+
+Uthana keeps the original and [charges for each saved edit](https://uthana.com/docs/api/capabilities/edit-motion), even if it comes with a warning. Save the job ID as soon as you get it. You’ll use it to find the new motion.
 
 ```python
 from uthana import UthanaError
@@ -214,16 +216,22 @@ except UthanaError as error:
             print("Check recent jobs before resubmitting. Another saved edit costs extra.")
     raise
 
-# wait raises if the job fails. Keep the job ID if polling times out.
+print("Edit job", job["id"])
 finished = await uthana_client.jobs.wait(job["id"], timeout_seconds=900)
 result = finished.get("result")
 edit = result.get("result") if isinstance(result, dict) else None
 if not isinstance(edit, dict) or not isinstance(edit.get("id"), str) or not edit["id"].strip():
     raise ValueError(f"Check job {job['id']} for the saved motion ID.")
-print(edit["id"], edit.get("warning"))
+print(edit["id"])
+if edit.get("warning"):
+    print(edit["warning"])
 ```
 
-For synchronous code use `create_edit_job_sync` and `jobs.wait_sync`. If a response is lost, [check the job before submitting again](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses). Each saved edit is billed separately.
+The 15-minute limit in this example controls how long the client waits. If it times out, resume polling with `uthana_client.jobs.wait(job["id"])`. If you lost the submission response, look for the job with `uthana_client.jobs.list("MotionEdit")` before submitting another paid edit.
+
+See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses).
+
+For synchronous code, use `motions.create_edit_job_sync` and `jobs.wait_sync`.
 
 ## Text to motion 3.0 async job (ttm.create_job)
 
@@ -325,14 +333,14 @@ playback before claiming a seamless loop.
 
 ## Mirror a motion
 
-Save a left-to-right mirrored copy of a motion as a new motion. The source is kept.
+To turn a right-handed swing into a left-handed swing, mirror the motion. This swaps left and right across the whole body, including steps and turns. The copy keeps the original duration and frame rate. Uthana charges per second of output and keeps the source motion.
 
 ```python
 mirrored = await uthana_client.motions.mirror(motion_id, name="Left-handed swing")
 print(mirrored["id"])
 ```
 
-Mirroring swaps left and right, so a right-handed action becomes left-handed. The copy has the same length and frame rate as the source and is charged per second of output. Omit `name` to use the source name followed by `(mirrored)`. The default timeouts match looping. Use `mirror_sync` outside async code.
+Use the returned motion ID to preview the copy. If you omit `name`, Uthana adds `(mirrored)` to the source name. If the response is lost, check `uthana_client.motions.list()` before paying for another copy. For synchronous code, use `motions.mirror_sync`.
 
 ## Stitch motions
 
@@ -421,7 +429,10 @@ asyncio.run(video_to_motion())
 
 [Docs: Auto-rig / add a character](https://uthana.com/docs/api/capabilities/auto-rig-and-add-character) · [Download a character](https://uthana.com/docs/api/capabilities/downloading-character)
 
-Upload, list, and download characters. Supports auto-rigging for humanoid meshes, and generation from text prompts or image files.
+When you upload a humanoid mesh with `auto_rig=True`, you can set two options on `characters.create_from_file` or `characters.create_from_bytes`.
+
+- Set `auto_rig_strip_namespace=True` to remove prefixes such as `mixamorig:` from joint names.
+- Set `auto_rig_feet_on_floor=True` to place the feet on the floor in the default pose. By default, the hips sit at the origin.
 
 ```python
 import asyncio
@@ -761,9 +772,14 @@ Submit one still and poll the returned job for the saved motion ID. Pass that mo
 and the same character ID to the usual download operation. A successful pose costs $0.025.
 
 ```python
-job = await client.itp.create("pose.webp", character_id=character_id, request_id="pose-01")
-status = await client.jobs.wait(job["id"])
+from uuid import uuid4
+
+request_id = str(uuid4())  # Save this with the image before submitting.
+job = await uthana_client.itp.create("pose.webp", character_id=character_id, request_id=request_id)
+finished = await uthana_client.jobs.wait(job["id"])
+print(finished["result"]["result"]["id"])
 ```
 
-Supports single-frame PNG, JPEG and WebP up to 20 MiB and 20 megapixels.
-Reuse the same request ID and inputs when recovering a submission.
+Use a single PNG, JPEG or WebP still up to 20 MiB and 20 megapixels. If you lose the response, check `uthana_client.jobs.list("ImageToPose")`. Reuse the request ID only with identical inputs. If the job reports “No person detected,” choose a clearer image and a new request ID.
+
+See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses).
