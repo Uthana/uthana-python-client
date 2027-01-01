@@ -479,7 +479,9 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
 @pytest.mark.parametrize(
     ("path", "error_type", "data", "kind"),
     [
-        (None, None, None, "graphql"),
+        (..., None, None, "graphql"),
+        (None, None, None, "uncertain"),
+        (["unexpected_field"], None, None, "uncertain"),
         (None, None, {"create_image_to_pose": None}, "uncertain"),
         (["create_image_to_pose"], "PoseImageError", {"create_image_to_pose": None}, "graphql"),
         (
@@ -498,12 +500,13 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
     ],
 )
 async def test_pose_graphql_execution_errors(
-    path: list[str] | None, error_type: str | None, data: dict[str, object] | None, kind: str
+    path: object, error_type: str | None, data: dict[str, object] | None, kind: str
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        body: dict[str, object] = {
-            "errors": [{"message": "Pose error", "path": path, "type": error_type}],
-        }
+        error: dict[str, object] = {"message": "Pose error", "type": error_type}
+        if path is not ...:
+            error["path"] = path
+        body: dict[str, object] = {"errors": [error]}
         if data is not None:
             body["data"] = data
         return httpx.Response(200, json=body)
