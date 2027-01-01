@@ -471,17 +471,9 @@ class Uthana:
         body = await self._request_bytes(
             "POST", self.graphql_url, max_bytes=response_limit, mutating=mutating, **kwargs
         )
-        try:
-            result = self._parse_graphql_response(body)
-        except UthanaError as error:
-            if mutating and error.kind == "invalid_response":
-                raise UthanaError(
-                    error.status_code,
-                    "The mutation returned an invalid response and may have succeeded. "
-                    "Inspect existing work before resubmitting.",
-                    kind="uncertain",
-                ) from error
-            raise
+        result = self._validate_graphql_response(
+            self._error_response_data(body), 200, mutating=mutating
+        )
         data = result["data"]
         if path is not None:
             default = path_default if path_default is not None else {}
@@ -497,21 +489,24 @@ class Uthana:
         return cast(dict, data)
 
     @staticmethod
-    def _parse_graphql_response(body: bytes, status_code: int = 200) -> dict:
-        return Uthana._validate_graphql_response(Uthana._error_response_data(body), status_code)
-
-    @staticmethod
-    def _validate_graphql_response(result: object, status_code: int) -> dict:
-        if not isinstance(result, dict):
-            raise UthanaError(status_code, "Invalid GraphQL response", kind="invalid_response")
-        if result.get("errors"):
+    def _validate_graphql_response(
+        result: object, status_code: int, *, mutating: bool = False
+    ) -> dict:
+        if isinstance(result, dict) and result.get("errors"):
             raise UthanaError(
                 400,
                 f"GraphQL errors: {result['errors']}",
                 kind="graphql",
                 response_data=result,
             )
-        if not isinstance(result.get("data"), dict):
+        if not isinstance(result, dict) or not isinstance(result.get("data"), dict):
+            if mutating:
+                raise UthanaError(
+                    status_code,
+                    "The mutation returned an invalid response and may have succeeded. "
+                    "Inspect existing work before resubmitting.",
+                    kind="uncertain",
+                )
             raise UthanaError(status_code, "Invalid GraphQL response", kind="invalid_response")
         return result
 
