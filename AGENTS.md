@@ -36,6 +36,10 @@ Keep tests offline and deterministic. Live tests must be explicitly configured; 
 
 Review the full PR diff for style, bugs, security, unnecessary abstractions, and compatibility. Report the checks actually run and distinguish manual review from automated tooling. Keep detailed feature documentation under `docs/`, use simple then advanced examples, and keep each guide self-contained. Never merge or publish without authorization.
 
+## Pricing in public documentation
+
+Explain what triggers a charge and what Uthana measures. Link to [uthana.com/pricing](https://uthana.com/pricing) near the end of the relevant section. Keep individual rates out of examples, tool descriptions and PR summaries. Use live estimates when a user needs a specific amount.
+
 ## Review tooling
 
 Hosted Cursor/Bugbot reviews are not enabled for this repository. Do not post `@cursor review`, `bugbot run`, or other trigger comments, including as a probe. Use local bug and security reviews of the complete diff against the PR base, fix actionable findings, and repeat affected checks after the final fix. Report local review accurately; do not describe it as a hosted Bugbot pass. Check this policy separately for each repository before batching review requests: a generic request for final reviews or coverage in another repository does not override this rule. Do not enable hosted review as a prerequisite for completing a PR.

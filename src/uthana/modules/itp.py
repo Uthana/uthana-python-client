@@ -22,7 +22,10 @@ class ItpModule(_BaseModule):
         character_id: str | None = None,
         request_id: str | None = None,
     ) -> Job:
-        """Submit a PNG, JPEG or WebP. Poll jobs.get with the returned ID."""
+        """Save the body and hand pose in a photo as a single frame of 3D motion.
+
+        Submit a PNG, JPEG or WebP. Poll jobs.get with the returned job ID.
+        """
         path = Path(file_path)
         with path.open("rb") as source:
             content = source.read(MAX_POSE_IMAGE_BYTES + 1)

@@ -90,12 +90,9 @@ class TtmModule(_BaseModule):
     ) -> LibrarySearchResult:
         """Find the library motion that best matches a prompt and add it to your organization.
 
-        Searches Uthana's shared motion library plus your organization's labeled motions by
-        meaning, picks the single closest clip, and copies that clip into your organization as a
-        new motion. This is a charged operation billed per second of the returned clip
-        ("library-search-1.0", see https://uthana.com/docs/api/pricing), even when the match is
-        weak. It returns one motion, not a list of candidates, and an unrelated result does not
-        prove the library lacks a better clip.
+        Uthana searches its shared library and your organization's labeled motions.
+        It copies the closest match and charges per second of the copied clip,
+        even if the match is weak. See https://uthana.com/pricing for current rates.
         """
         variables = {"prompt": prompt, "character_id": character_id}
         with paid_submission("create_text_to_motion"):
@@ -164,7 +161,7 @@ class TtmModule(_BaseModule):
         ``fast=True`` uses the faster TTM 3.0 variant.
         ``fast=False`` (default) uses standard TTM 3.0.
 
-        Available to any account on the pay-as-you-go plan. See https://uthana.com/docs/api/pricing.
+        Available to any account on the pay-as-you-go plan. See https://uthana.com/pricing.
         """
         variables = {
             "prompt": prompt,
@@ -192,7 +189,7 @@ class TtmModule(_BaseModule):
         """Submit an async text-to-motion job (TTM 3.0), blocking.
 
         Returns a Job to poll via jobs.get_sync(). Available to any account on the
-        pay-as-you-go plan. See https://uthana.com/docs/api/pricing.
+        pay-as-you-go plan. See https://uthana.com/pricing.
         """
         return asyncio.run(
             self.create_job(

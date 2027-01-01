@@ -185,7 +185,7 @@ asyncio.run(text_to_motion())
 
 ### Copy a matching library motion (ttm.copy_from_library)
 
-Use `ttm.copy_from_library` when you want an existing clip. It searches Uthana’s shared library and your organization’s labeled motions, then saves the closest match in your organization. You [pay per second](https://uthana.com/docs/api/pricing) for that one clip, even if the match is poor.
+Use `ttm.copy_from_library` when you want an existing clip. It searches Uthana’s shared library and your organization’s labeled motions, then saves the closest match in your organization. You pay per second for that one clip, even if the match is poor.
 
 ```python
 result = await uthana_client.ttm.copy_from_library("a person stepping back to block", character_id=UthanaCharacters.manny)
@@ -194,10 +194,15 @@ print(result.motion_id, result.name, result.match_score)
 
 Preview the copy using `result.motion_id`. For synchronous code, use `ttm.copy_from_library_sync`.
 
+See [uthana.com/pricing](https://uthana.com/pricing) for current rates.
+
 ## Image to pose
 
-Submit a single PNG, JPEG or WebP still up to 20 MiB and 20 megapixels. Poll the returned job for the saved motion ID. Pass that motion ID
-and the same character ID to the usual download operation. A successful pose costs $0.025.
+Image-to-Pose turns a photo of a person into a 3D pose you can apply to a character. Uthana estimates the position of the body and hands and saves it as a single frame in your motion library. For example, you can use a photo of someone waving to set your character’s starting pose.
+
+Choose a PNG, JPEG or WebP still up to 20 MiB and 20 megapixels. For best results, keep one person’s whole body and hands visible. Uthana charges only for a successfully saved pose.
+
+The submission returns a job ID. Poll the job for the saved motion ID, then use that ID and the same character ID to download the pose.
 
 ```python
 from uuid import uuid4
@@ -221,11 +226,13 @@ If you lose the submission response, check `uthana_client.jobs.list("ImageToPose
 
 See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfalls#timeouts-and-lost-responses).
 
+See [uthana.com/pricing](https://uthana.com/pricing) for current rates.
+
 ## Edit a motion
 
 To raise a character’s hand without changing the rest of a wave, tell Uthana what to change and what to keep. Pass the source motion’s ID and a prompt of up to 2,000 characters. Include `character_id` if the character’s proportions affect the edit.
 
-Uthana keeps the original and [charges for each saved edit](https://uthana.com/docs/api/capabilities/edit-motion), even if it comes with a warning. Record the printed job ID so you can resume after a restart. In an app, save `job["id"]` alongside the source motion ID in your database before polling.
+Uthana keeps the original and charges for each saved edit, even if it comes with a warning. Record the printed job ID so you can resume after a restart. In an app, save `job["id"]` alongside the source motion ID in your database before polling.
 
 ```python
 from uthana import UthanaError
@@ -262,9 +269,11 @@ See also [Timeouts and lost responses](https://uthana.com/docs/api/common-pitfal
 
 For synchronous code, use `motions.create_edit_job_sync` and `jobs.wait_sync`.
 
+See [uthana.com/pricing](https://uthana.com/pricing) for current rates.
+
 ## Text to motion 3.0 async job (ttm.create_job)
 
-`text-to-motion-3.0` runs as an async job and returns a job dict to poll — the same pattern as video-to-motion. Available to any account on the [pay-as-you-go plan](https://uthana.com/docs/api/pricing).
+`text-to-motion-3.0` runs as an async job and returns a job dict to poll — the same pattern as video-to-motion. Available to any account on the [pay-as-you-go plan](https://uthana.com/pricing).
 
 ```python
 import asyncio
@@ -371,6 +380,8 @@ print(mirrored["id"])
 
 Use the returned motion ID to preview the copy. If you omit `name`, Uthana adds `(mirrored)` to the source name. If the response is lost, check `uthana_client.motions.list()` before paying for another copy. For synchronous code, use `motions.mirror_sync`.
 
+See [uthana.com/pricing](https://uthana.com/pricing) for current rates.
+
 ## Stitch motions
 
 ### Simple join
@@ -414,6 +425,8 @@ print(result["motion"]["id"], result["resolved_steps"])
 Choose ranges that fit your source motions and leave the required transition context. Frame indices use each source’s native FPS; do not mix frames and seconds within one range. Inspect `resolved_steps` and review playback before accepting the result.
 
 The sync equivalent is `motions.stitch_sync(request)`. See [stitching](docs/stitching.md) for native frame/second ranges, relative placement, and recovery. Existing sampled-pose callers can use the [legacy method](docs/legacy-stitching.md).
+
+See [uthana.com/pricing](https://uthana.com/pricing) for current rates.
 
 ## Video to motion (vtm)
 
