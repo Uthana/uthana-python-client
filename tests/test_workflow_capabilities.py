@@ -919,3 +919,20 @@ async def test_update_accepts_receipt_with_empty_errors() -> None:
         assert await client.motions.rename("m1", "Wave") == motion
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("data", [[], False, "invalid"])
+async def test_malformed_data_prevents_confirmed_edit_rejection(data: object) -> None:
+    error = {
+        "message": "Balance",
+        "type": "InsufficientBalance",
+        "path": ["create_motion_edit_job"],
+    }
+    envelope = {"data": data, "errors": [error]}
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+    finally:
+        client.close()

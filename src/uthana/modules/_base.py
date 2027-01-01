@@ -36,7 +36,7 @@ def _unconfirmed(error: UthanaError, field: str) -> bool:
     if error.kind not in ("graphql", "http") or response is None:
         return False
     data = response.get("data")
-    if isinstance(data, dict) and data.get(field) is not None:
+    if data is not None and (not isinstance(data, dict) or data.get(field) is not None):
         return True
     if "errors" not in response:
         return False
