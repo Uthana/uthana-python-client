@@ -833,3 +833,24 @@ async def test_character_rig_options(tmp_path: Path, bound: int | None, strip: b
         )
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@pytest.mark.parametrize(
+    "errors",
+    [
+        "upstream failure",
+        [None],
+        [{}],
+        [{"message": " "}],
+        [{"message": "lost", "path": ["create_motion_edit_job", "job", "id"]}],
+    ],
+)
+async def test_invalid_paid_error_response_is_uncertain(status: int, errors: object) -> None:
+    client = client_for(lambda request: httpx.Response(status, json={"errors": errors}))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+    finally:
+        client.close()

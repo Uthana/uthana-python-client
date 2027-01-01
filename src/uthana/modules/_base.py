@@ -30,37 +30,39 @@ _CONFIRMED_REJECTIONS = {
 
 
 def _unconfirmed(error: UthanaError, field: str) -> bool:
-    if error.kind == "http":
-        return error.status_code >= 500
+    if error.kind == "http" and error.status_code >= 500:
+        return True
     response = error.response_data
-    if error.kind != "graphql" or response is None:
+    if error.kind not in ("graphql", "http") or response is None:
         return False
     data = response.get("data")
     if isinstance(data, dict) and data.get(field) is not None:
         return True
-    errors = response.get("errors")
-    if not isinstance(errors, list):
-        return "data" in response
+    if "errors" not in response:
+        return False
+    errors = response["errors"]
+    if not isinstance(errors, list) or not errors:
+        return True
     for item in errors:
-        if isinstance(item, dict):
-            if (
-                item.get("path") == [field]
-                and isinstance(item.get("type"), str)
-                and item["type"]
-                in (
-                    "LoginRequired",
-                    "RoleRequired",
-                    "UserAccessRequired",
-                    "RegionRestricted",
-                    "JobLimitExceeded",
-                    "InsufficientBalance",
-                    _CONFIRMED_REJECTIONS.get(field),
-                )
-            ):
-                continue
-            if "path" in item:
-                return True
-        if "data" in response:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("message"), str)
+            or not item["message"].strip()
+        ):
+            return True
+        if "path" not in item and "data" not in response:
+            continue  # Variable validation failed before execution.
+        if item.get("path") != [field] or not isinstance(item.get("type"), str):
+            return True
+        if item["type"] not in (
+            "LoginRequired",
+            "RoleRequired",
+            "UserAccessRequired",
+            "RegionRestricted",
+            "JobLimitExceeded",
+            "InsufficientBalance",
+            _CONFIRMED_REJECTIONS.get(field),
+        ):
             return True
     return False
 
