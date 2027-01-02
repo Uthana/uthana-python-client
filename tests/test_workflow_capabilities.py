@@ -15,7 +15,7 @@ import pytest
 
 from uthana import Uthana
 from uthana.graphql import q
-from uthana.types import Error, UthanaError, VtmModelType
+from uthana.types import CharacterPreviewResult, Error, UthanaError, VtmModelType
 
 pytestmark = pytest.mark.usefixtures("without_upload_policy")
 
@@ -877,17 +877,25 @@ async def test_missing_edit_status_preserves_job_id(status: object) -> None:
         client.close()
 
 
+@pytest.mark.parametrize(
+    "field", ["create_motion_edit_job", "create_text_to_motion_job", "create_video_to_motion"]
+)
 @pytest.mark.parametrize("job_id", ["j1", None, " ", 7])
-async def test_edit_recovery_uses_only_the_returned_job(job_id: object) -> None:
+async def test_recovery_uses_only_the_returned_job(field: str, job_id: object) -> None:
     envelope = {
         "job_id": "unrelated",
-        "data": {"create_motion_edit_job": {"job": {"id": job_id}}},
-        "errors": [{"message": "failed", "path": ["create_motion_edit_job", "job", "status"]}],
+        "data": {field: {"job": {"id": job_id}}},
+        "errors": [{"message": "failed", "path": [field, "job", "status"]}],
     }
     client = client_for(lambda request: httpx.Response(200, json=envelope))
     try:
         with pytest.raises(UthanaError) as exc:
-            await client.motions.create_edit_job("m1", "wave")
+            if field == "create_motion_edit_job":
+                await client.motions.create_edit_job("m1", "wave")
+            elif field == "create_video_to_motion":
+                await client.vtm.create_from_bytes("clip.mp4", b"video")
+            else:
+                await client.ttm.create_job("wave", model="text-to-motion-3.0")
         assert exc.value.kind == "uncertain"
         result = exc.value.response_data
         assert result["data"] == envelope["data"] and result["errors"] == envelope["errors"]
@@ -989,5 +997,85 @@ async def test_edit_request_timeout_is_uncertain() -> None:
             await client.motions.create_edit_job("m1", "wave")
         assert exc.value.kind == "uncertain"
         assert exc.value.status_code == 408
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("status", [307, 408, 499, 504])
+@pytest.mark.parametrize("operation", ["edit", "text", "text_job", "video", "mesh", "image"])
+async def test_lost_submission_receipt(operation: str, status: int) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(status, text="Gateway response", headers={"Location": "/again"})
+
+    client = client_for(handler)
+    try:
+        with pytest.raises(UthanaError) as exc:
+            if operation == "edit":
+                await client.motions.create_edit_job("m1", "wave")
+            elif operation == "text":
+                await client.ttm.create("wave", model="vqvae-v1")
+            elif operation == "text_job":
+                await client.ttm.create_job("wave", model="text-to-motion-3.0")
+            elif operation == "video":
+                await client.vtm.create_from_bytes("clip.mp4", b"video")
+            elif operation == "mesh":
+                await client.characters.create_from_bytes("mesh.glb", b"glTF")
+            else:
+                await client.characters.prepare_from_image_bytes("pose.png", b"image")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == status
+        assert calls == 1
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("motion", [None, {}, {"id": 42}, {"id": " "}])
+def test_text_generation_requires_a_motion_id(motion: object) -> None:
+    client = client_for(
+        lambda request: httpx.Response(
+            200, json={"data": {"create_text_to_motion": {"motion": motion}}}
+        )
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            client.ttm.create_sync("wave", model="diffusion-v2")
+        assert exc.value.kind == "uncertain"
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("field", ["create_text_to_motion_job", "create_video_to_motion"])
+async def test_generation_requires_a_job_id(field: str) -> None:
+    client = client_for(
+        lambda request: httpx.Response(200, json={"data": {field: {"job": {"id": " "}}}})
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            if field == "create_video_to_motion":
+                await client.vtm.create_from_bytes("clip.mp4", b"video")
+            else:
+                await client.ttm.create_job("wave", model="text-to-motion-3.0")
+        assert exc.value.kind == "uncertain"
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("field", ["create_character", "create_character_from_image"])
+async def test_character_submission_requires_an_id(field: str) -> None:
+    client = client_for(
+        lambda request: httpx.Response(200, json={"data": {field: {"character": {"id": " "}}}})
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            if field == "create_character":
+                await client.characters.create_from_bytes("mesh.glb", b"glTF")
+            else:
+                preview = CharacterPreviewResult(character_id="c1", previews=[], prompt="")
+                await client.characters.generate_from_image(preview, "image-key")
+        assert exc.value.kind == "uncertain"
     finally:
         client.close()

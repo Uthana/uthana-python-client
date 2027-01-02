@@ -20,7 +20,7 @@ from ..types import (
     UthanaError,
 )
 from ..utils import normalize_model_name
-from ._base import _BaseModule, paid_submission
+from ._base import _BaseModule, require_job_id
 
 
 class TtmModule(_BaseModule):
@@ -53,8 +53,20 @@ class TtmModule(_BaseModule):
             seed=seed,
             internal_ik=internal_ik,
         )
-        data = await self._client._graphql(mutation, variables, path="create_text_to_motion")
-        motion_id = data["motion"]["id"]
+        data = await self._client._graphql(
+            mutation,
+            variables,
+            path="create_text_to_motion",
+            submission_field="create_text_to_motion",
+        )
+        motion = data.get("motion") if isinstance(data, dict) else None
+        motion_id = motion.get("id") if isinstance(motion, dict) else None
+        if not isinstance(motion_id, str) or not motion_id.strip():
+            raise UthanaError(
+                502,
+                "Text-to-motion returned no valid ID. Check your motions before resubmitting.",
+                kind="uncertain",
+            )
         if character_id is None:
             character_id = UthanaCharacters.tar
         return TextToMotionResult(character_id=character_id, motion_id=motion_id)
@@ -95,10 +107,12 @@ class TtmModule(_BaseModule):
         even if the match is weak. See https://uthana.com/pricing for current rates.
         """
         variables = {"prompt": prompt, "character_id": character_id}
-        with paid_submission("create_text_to_motion"):
-            data: object = await self._client._graphql(
-                q.LIBRARY_SEARCH, variables, path="create_text_to_motion"
-            )
+        data: object = await self._client._graphql(
+            q.LIBRARY_SEARCH,
+            variables,
+            path="create_text_to_motion",
+            submission_field="create_text_to_motion",
+        )
         motion = data.get("motion") if isinstance(data, dict) else None
         motion_id = motion.get("id") if isinstance(motion, dict) else None
         if not isinstance(motion_id, str) or not motion_id.strip():
@@ -172,9 +186,13 @@ class TtmModule(_BaseModule):
             "fast": fast,
         }
         data = await self._client._graphql(
-            q.CREATE_TEXT_TO_MOTION_JOB, variables, path="create_text_to_motion_job.job"
+            q.CREATE_TEXT_TO_MOTION_JOB,
+            variables,
+            path="create_text_to_motion_job.job",
+            submission_field="create_text_to_motion_job",
+            return_type=Job,
         )
-        return cast(Job, data)
+        return require_job_id(data)
 
     def create_job_sync(
         self,

@@ -7,8 +7,8 @@ from pathlib import Path
 
 from ..graphql import q
 from ..pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image_async
-from ..types import Job, UthanaError
-from ._base import _BaseModule, paid_submission
+from ..types import Job
+from ._base import _BaseModule, require_job_id
 
 MAX_MOTION_NAME_CHARACTERS = 200
 
@@ -68,25 +68,17 @@ class ItpModule(_BaseModule):
             motion_name = (
                 stem if stem.strip() and len(stem) <= MAX_MOTION_NAME_CHARACTERS else "pose"
             )
-        with paid_submission("create_image_to_pose"):
-            job = await self._client._graphql(
-                q.CREATE_IMAGE_TO_POSE,
-                {
-                    "file": None,
-                    "motion_name": motion_name,
-                    "character_id": character_id,
-                    "request_id": request_id,
-                },
-                upload=(path.name, content),
-                path="create_image_to_pose.job",
-                return_type=Job,
-            )
-        job_id = job.get("id") if isinstance(job, dict) else None
-        if not isinstance(job_id, str) or not job_id.strip():
-            raise UthanaError(
-                502,
-                "Pose submission returned no valid job ID. "
-                "Check existing pose jobs before resubmitting.",
-                kind="uncertain",
-            )
-        return job
+        job = await self._client._graphql(
+            q.CREATE_IMAGE_TO_POSE,
+            {
+                "file": None,
+                "motion_name": motion_name,
+                "character_id": character_id,
+                "request_id": request_id,
+            },
+            upload=(path.name, content),
+            path="create_image_to_pose.job",
+            return_type=Job,
+            submission_field="create_image_to_pose",
+        )
+        return require_job_id(job)

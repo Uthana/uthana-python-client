@@ -24,6 +24,7 @@ from .modules import (
     TtmModule,
     VtmModule,
 )
+from .modules._base import paid_submission, submitted_character
 from .types import (
     DEFAULT_TIMEOUT,
     CreateCharacterResult,
@@ -443,6 +444,7 @@ class Uthana:
         *,
         path: str | None = None,
         path_default: object = None,
+        submission_field: str | None = None,
         return_type: None = None,
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
@@ -458,6 +460,7 @@ class Uthana:
         *,
         path: str | None = None,
         path_default: object = None,
+        submission_field: str | None = None,
         return_type: type[_T],
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
@@ -472,6 +475,7 @@ class Uthana:
         *,
         path: str | None = None,
         path_default: object = None,
+        submission_field: str | None = None,
         return_type: type[_T] | None = None,
         upload: tuple[str, bytes | BinaryIO] | None = None,
         timeout: float | httpx.Timeout | None = None,
@@ -506,26 +510,22 @@ class Uthana:
             kwargs["http_client"] = http_client
         if deadline is not None:
             kwargs["deadline"] = deadline
-        strict_errors = query in (
-            q.CREATE_MOTION_EDIT_JOB,
-            q.CREATE_IMAGE_TO_POSE,
-            q.LIBRARY_SEARCH,
-            q.MIRROR_MOTION,
-        )
-        body = await self._request_bytes(
-            "POST",
-            self.graphql_url,
-            max_bytes=response_limit,
-            mutating=mutating,
-            strict_errors=strict_errors,
-            **kwargs,
-        )
-        result = self._validate_graphql_response(
-            self._error_response_data(body),
-            200,
-            mutating=mutating,
-            strict_errors=strict_errors,
-        )
+        strict_errors = submission_field is not None
+        with paid_submission(submission_field) if submission_field else nullcontext():
+            body = await self._request_bytes(
+                "POST",
+                self.graphql_url,
+                max_bytes=response_limit,
+                mutating=mutating,
+                strict_errors=strict_errors,
+                **kwargs,
+            )
+            result = self._validate_graphql_response(
+                self._error_response_data(body),
+                200,
+                mutating=mutating,
+                strict_errors=strict_errors,
+            )
         data = result["data"]
         if path is not None:
             default = path_default if path_default is not None else {}
@@ -615,16 +615,15 @@ class Uthana:
 
     def _build_character_output(self, *, result: dict, ext: str) -> CreateCharacterResult:
         """Parse create_character response into CreateCharacterResult."""
-        character = result["data"]["create_character"]["character"]
-        character_id = character["id"]
-        auto_rig_confidence = result["data"]["create_character"].get("auto_rig_confidence")
+        submission = result["data"].get("create_character")
+        character_id = submitted_character(submission)["id"]
 
         url = f"{self.base_url}/motion/bundle/{character_id}/character.{ext}"
         return CreateCharacterResult(
             url=url,
             character_id=character_id,
-            auto_rig_confidence=auto_rig_confidence,
-            message=result["data"]["create_character"].get("message"),
+            auto_rig_confidence=submission.get("auto_rig_confidence"),
+            message=submission.get("message"),
         )
 
     @staticmethod

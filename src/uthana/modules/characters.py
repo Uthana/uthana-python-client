@@ -28,7 +28,7 @@ from ..types import (
     UthanaError,
 )
 from ..utils import _validate_upload_limit, prepare_create_character
-from ._base import _BaseModule
+from ._base import _BaseModule, submitted_character
 
 DEFAULT_IMAGE_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
 
@@ -82,6 +82,7 @@ class CharactersModule(_BaseModule):
                     )
                     data = await self._client._graphql(
                         *q.create_character(variables),
+                        submission_field="create_character",
                         upload=(f"{source_name}.{ext}", source),
                         timeout=timeout,
                         http_client=http_client,
@@ -179,6 +180,7 @@ class CharactersModule(_BaseModule):
             )
             data = await self._client._graphql(
                 *q.create_character(variables),
+                submission_field="create_character",
                 upload=(filename, content),
                 timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
                 http_client=http_client,
@@ -354,6 +356,7 @@ class CharactersModule(_BaseModule):
                     {"file": None},
                     upload=(os.path.basename(file), upload_content),
                     path="create_image_from_image",
+                    submission_field="create_image_from_image",
                     http_client=http_client,
                 )
             data = data or {}
@@ -412,6 +415,7 @@ class CharactersModule(_BaseModule):
                 {"file": None},
                 upload=(os.path.basename(filename), content),
                 path="create_image_from_image",
+                submission_field="create_image_from_image",
                 timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
                 http_client=http_client,
             )
@@ -671,11 +675,11 @@ class CharactersModule(_BaseModule):
             q.CREATE_CHARACTER_FROM_IMAGE,
             variables,
             path="create_character_from_image",
+            submission_field="create_character_from_image",
             timeout=timeout,
             http_client=http_client,
         )
-        data = data or {}
         return CreateFromGeneratedImageResult(
-            character=data.get("character") or {},
+            character=submitted_character(data),
             auto_rig_confidence=data.get("auto_rig_confidence"),
         )
