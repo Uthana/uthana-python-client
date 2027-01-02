@@ -536,6 +536,9 @@ async def test_non_strict_mutation_keeps_complete_error_in_bounded_prefix():
     ("media_type", "body", "kind"),
     [
         ("application/graphql-response+json; charset=utf-8", b"", "uncertain"),
+        ("application/graphql-response+json", b"{}", "uncertain"),
+        ("application/graphql-response+json", b'{"message":"bad"}', "uncertain"),
+        ("application/json", b"{}", "uncertain"),
         ("application/json", b"invalid", "uncertain"),
         ("application/json", b"[]", "uncertain"),
         ("text/plain", b' {"data":', "uncertain"),

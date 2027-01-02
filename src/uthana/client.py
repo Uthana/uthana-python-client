@@ -220,8 +220,12 @@ class Uthana:
             raise ValueError("Response byte limits must be positive integers or None")
 
     @staticmethod
-    def _expects_json(response: httpx.Response, body: bytes) -> bool:
+    def _invalid_error_body(response: httpx.Response, body: bytes, envelope: dict | None) -> bool:
         media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if envelope is not None:
+            if media_type == "application/graphql-response+json":
+                return "data" not in envelope and "errors" not in envelope
+            return not envelope
         return (
             media_type == "application/json"
             or media_type.endswith("+json")
@@ -384,8 +388,7 @@ class Uthana:
                         if (
                             strict_errors
                             and not truncated
-                            and envelope is None
-                            and self._expects_json(response, data)
+                            and self._invalid_error_body(response, data, envelope)
                         ):
                             raise UthanaError(
                                 response.status_code,
