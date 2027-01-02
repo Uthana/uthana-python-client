@@ -87,7 +87,7 @@ using any known ID, reconcile with the host's saved request record, or ask suppo
 if no receipt is available. A query/media overflow remains `kind="response_too_large"`.
 
 For text-to-motion, video-to-motion, image-to-pose, edits, mirroring, library
-copies, and character uploads, a lost response can mean the server accepted
+copies, character uploads, and text-to-character, a lost response can mean the server accepted
 the submission. The client reports `kind="uncertain"` for redirects, HTTP 408,
 499 and 5xx responses, and unconfirmed GraphQL execution errors. It never
 automatically resubmits these requests. Connection and pool failures before
@@ -543,6 +543,12 @@ async def manage_characters():
 
 asyncio.run(manage_characters())
 ```
+
+For text-to-character, the client checks the character ID and preview keys before
+calling your picker. Return one of those keys to start generation. If the preview
+response is missing or incomplete, the client raises `UthanaError` with
+`kind="uncertain"` and stops before generation. Check existing work before
+submitting the prompt again.
 
 ### Resumable image-to-character integration
 

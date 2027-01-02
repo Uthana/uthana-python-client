@@ -1018,7 +1018,9 @@ async def test_edit_request_timeout_is_uncertain() -> None:
 
 
 @pytest.mark.parametrize("status", [307, 408, 499, 504])
-@pytest.mark.parametrize("operation", ["edit", "text", "text_job", "video", "mesh", "image"])
+@pytest.mark.parametrize(
+    "operation", ["edit", "text", "text_job", "video", "mesh", "image", "prompt"]
+)
 async def test_lost_submission_receipt(operation: str, status: int) -> None:
     calls = 0
 
@@ -1038,6 +1040,8 @@ async def test_lost_submission_receipt(operation: str, status: int) -> None:
                 await client.ttm.create_job("wave", model="text-to-motion-3.0")
             elif operation == "video":
                 await client.vtm.create_from_bytes("clip.mp4", b"video")
+            elif operation == "prompt":
+                await client.characters.create_from_prompt(prompt="a pilot")
             elif operation == "mesh":
                 await client.characters.create_from_bytes("mesh.glb", b"glTF")
             else:
@@ -1093,5 +1097,63 @@ async def test_character_submission_requires_an_id(field: str) -> None:
                 preview = CharacterPreviewResult(character_id="c1", previews=[], prompt="")
                 await client.characters.generate_from_image(preview, "image-key")
         assert exc.value.kind == "uncertain"
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        [],
+        {"images": [{"key": "k1"}]},
+        {"character_id": " ", "images": [{"key": "k1"}]},
+        {"character_id": "c1", "images": []},
+        {"character_id": "c1", "images": {"key": "k1"}},
+        {"character_id": "c1", "images": [{"key": "k1"}, {"key": " "}]},
+        {"character_id": "c1", "images": [None]},
+    ],
+)
+@pytest.mark.parametrize("with_callback", [True, False])
+def test_invalid_prompt_receipt_stops_before_selection(
+    payload: object, with_callback: bool
+) -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"data": {"create_image_from_text": payload}})
+
+    client = client_for(handler)
+    picker = AsyncMock(return_value="k1")
+    try:
+        with pytest.raises(UthanaError) as exc:
+            client.characters.create_from_prompt_sync(
+                prompt="a pilot", on_previews_ready=picker if with_callback else None
+            )
+        assert exc.value.kind == "uncertain"
+        picker.assert_not_called()
+        assert len(calls) == 1
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("selection", [None, " ", "unknown", ["k1"]])
+async def test_prompt_picker_must_select_a_returned_key(selection: object) -> None:
+    payload = {"character_id": "c1", "images": [{"key": "k1"}]}
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"data": {"create_image_from_text": payload}})
+
+    client = client_for(handler)
+    try:
+        with pytest.raises(UthanaError, match="Select an image key") as exc:
+            await client.characters.create_from_prompt(
+                prompt="a pilot", on_previews_ready=lambda images: selection
+            )
+        assert exc.value.status_code == 400
+        assert len(calls) == 1
     finally:
         client.close()
