@@ -577,3 +577,23 @@ async def test_paid_redirect_is_uncertain_without_following_or_replaying(status)
         assert len(calls) == 1
     finally:
         client.close()
+
+
+async def test_paid_error_overflow_stops_before_stalled_read():
+    class StalledStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"x" * 256
+            yield b"x"
+            raise httpx.ReadTimeout("Server stalled after exceeding the limit")
+
+    client = make_client(
+        lambda request: httpx.Response(400, stream=StalledStream()), max_mutation_response_bytes=256
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == 400
+        assert exc.value.response_truncated is True
+    finally:
+        client.close()

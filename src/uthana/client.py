@@ -356,7 +356,9 @@ class Uthana:
                     # overflow, including a separate chunk after an exact fit.
                     truncated: bool | None = False
                     error_limit = min(max_bytes, 65536) if max_bytes is not None else 65536
-                    async for part in response.aiter_bytes(chunk_size=65536):
+                    # Inspect paid error bytes as they arrive, even if the server stalls before EOF.
+                    chunk_size = None if strict_errors and not response.is_success else 65536
+                    async for part in response.aiter_bytes(chunk_size=chunk_size):
                         if not response.is_success:
                             remaining = error_limit - len(body)
                             body.extend(part[:remaining])
