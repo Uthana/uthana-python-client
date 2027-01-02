@@ -9,8 +9,15 @@ permissions:
   contents: read
 
 jobs:
-  lint-and-test:
+  test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    env:
+      # Override the repository's .python-version for both sync and run.
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -18,22 +25,29 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: ${{ matrix.python }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
 
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --locked
 
-      - name: Ruff check
-        run: uv run ruff check src scripts tests
-
-      - name: Ruff format
-        run: uv run ruff format --check src scripts tests
-
-      - name: Mypy
-        run: uv run mypy src scripts
+      - name: Ruff and mypy
+        if: matrix.python == '3.10'
+        run: |
+          uv run --locked ruff check src scripts tests
+          uv run --locked ruff format --check src scripts tests
+          uv run --locked mypy src scripts
 
       - name: Pytest
-        run: uv run pytest
+        run: uv run --locked pytest
+
+  # Keep the required branch check stable across changes to the matrix.
+  lint-and-test:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every Python version to pass
+        run: test "${{ needs.test.result }}" = success
