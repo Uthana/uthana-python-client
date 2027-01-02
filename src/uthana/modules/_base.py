@@ -31,7 +31,7 @@ _CONFIRMED_REJECTIONS = {
 
 def _unconfirmed(error: UthanaError, field: str) -> bool:
     if error.kind == "http" and (
-        error.response_truncated or error.status_code == 408 or error.status_code >= 500
+        error.response_truncated or error.status_code == 408 or not 400 <= error.status_code < 500
     ):
         return True
     response = error.response_data

@@ -558,3 +558,22 @@ async def test_edit_http_error_with_unreadable_json(media_type, body, kind):
         assert exc.value.response_truncated is False
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+async def test_paid_redirect_is_uncertain_without_following_or_replaying(status):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(status, headers={"Location": "/receipt"})
+
+    client = make_client(handler)
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == status
+        assert len(calls) == 1
+    finally:
+        client.close()
