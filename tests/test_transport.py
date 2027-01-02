@@ -530,3 +530,28 @@ async def test_non_strict_mutation_keeps_complete_error_in_bounded_prefix():
         assert exc.value.response_data == envelope
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(
+    ("media_type", "body", "kind"),
+    [
+        ("application/graphql-response+json; charset=utf-8", b"", "uncertain"),
+        ("application/json", b"invalid", "uncertain"),
+        ("application/json", b"[]", "uncertain"),
+        ("text/plain", b' {"data":', "uncertain"),
+        ("text/plain", b"Bad request", "http"),
+    ],
+)
+async def test_edit_http_error_with_unreadable_json(media_type, body, kind):
+    def handler(request):
+        return httpx.Response(400, content=body, headers={"Content-Type": media_type})
+
+    client = make_client(handler)
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == kind
+        assert exc.value.status_code == 400
+        assert exc.value.response_truncated is False
+    finally:
+        client.close()

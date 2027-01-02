@@ -220,6 +220,15 @@ class Uthana:
             raise ValueError("Response byte limits must be positive integers or None")
 
     @staticmethod
+    def _expects_json(response: httpx.Response, body: bytes) -> bool:
+        media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        return (
+            media_type == "application/json"
+            or media_type.endswith("+json")
+            or body.lstrip().startswith((b"{", b"["))
+        )
+
+    @staticmethod
     def _error_response_data(body: bytes) -> dict | None:
         try:
             result = json.loads(body)
@@ -369,13 +378,27 @@ class Uthana:
                             body.extend(part)
                     data = bytes(body)
                     if not response.is_success:
+                        envelope = (
+                            None if strict_errors and truncated else self._error_response_data(data)
+                        )
+                        if (
+                            strict_errors
+                            and not truncated
+                            and envelope is None
+                            and self._expects_json(response, data)
+                        ):
+                            raise UthanaError(
+                                response.status_code,
+                                "Unreadable submission response. Check existing jobs or motions "
+                                "before resubmitting.",
+                                kind="uncertain",
+                                response_truncated=False,
+                            )
                         raise UthanaError(
                             response.status_code,
                             data.decode("utf-8", errors="replace"),
                             kind="http",
-                            response_data=None
-                            if strict_errors and truncated
-                            else self._error_response_data(data),
+                            response_data=envelope,
                             response_truncated=truncated,
                         )
                     return data
