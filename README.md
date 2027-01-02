@@ -93,10 +93,13 @@ the submission. The client reports `kind="uncertain"` for redirects, HTTP 408,
 automatically resubmits these requests. Connection and pool failures before
 submission remain HTTPX exceptions.
 
-Check recent jobs for requests that return a job. If the error includes
-`response_data["job_id"]`, look up that job first. For operations that return
-a motion or character directly, check your organization's assets. A missing
-result doesn't prove the submission failed.
+- For edit, image-to-pose, video-to-motion, and `ttm.create_job` submissions,
+  check `(error.response_data or {}).get("job_id")` on an uncertain error.
+  If you have a job ID, call `await uthana_client.jobs.get(job_id)`.
+  Otherwise, check recent jobs.
+- For operations that return a motion or character directly, ignore any
+  top-level `job_id` in the response. Check your organization's assets instead.
+  A missing result doesn't prove the submission failed.
 
 Video uploads have a hard 200 MiB maximum, including byte snapshots and calls with `max_bytes=None`. A smaller `max_bytes` still applies. The API limits organizations without an active payment method or agreement to 50 MiB.
 
