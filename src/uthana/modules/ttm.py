@@ -17,10 +17,9 @@ from ..types import (
     TtmJobModelType,
     TtmModelType,
     UthanaCharacters,
-    UthanaError,
 )
 from ..utils import normalize_model_name
-from ._base import _BaseModule, paid_submission
+from ._base import _BaseModule, require_submission_id, submitted_record
 
 
 class TtmModule(_BaseModule):
@@ -53,11 +52,16 @@ class TtmModule(_BaseModule):
             seed=seed,
             internal_ik=internal_ik,
         )
-        data = await self._client._graphql(mutation, variables, path="create_text_to_motion")
-        motion_id = data["motion"]["id"]
+        data = await self._client._graphql(
+            mutation,
+            variables,
+            path="create_text_to_motion",
+            submission_field="create_text_to_motion",
+        )
+        motion = submitted_record(data, "motion")
         if character_id is None:
             character_id = UthanaCharacters.tar
-        return TextToMotionResult(character_id=character_id, motion_id=motion_id)
+        return TextToMotionResult(character_id=character_id, motion_id=motion["id"])
 
     def create_sync(
         self,
@@ -95,22 +99,16 @@ class TtmModule(_BaseModule):
         even if the match is weak. See https://uthana.com/pricing for current rates.
         """
         variables = {"prompt": prompt, "character_id": character_id}
-        with paid_submission("create_text_to_motion"):
-            data: object = await self._client._graphql(
-                q.LIBRARY_SEARCH, variables, path="create_text_to_motion"
-            )
-        motion = data.get("motion") if isinstance(data, dict) else None
-        motion_id = motion.get("id") if isinstance(motion, dict) else None
-        if not isinstance(motion_id, str) or not motion_id.strip():
-            raise UthanaError(
-                502,
-                "Library copy returned no motion ID and may have succeeded. "
-                "Inspect existing work before resubmitting.",
-                kind="uncertain",
-            )
+        data: object = await self._client._graphql(
+            q.LIBRARY_SEARCH,
+            variables,
+            path="create_text_to_motion",
+            submission_field="create_text_to_motion",
+        )
+        motion = submitted_record(data, "motion")
         # A valid ID establishes the result; optional malformed metadata stays unknown.
-        name = motion.get("name") if isinstance(motion, dict) else None
-        tags = motion.get("tags") if isinstance(motion, dict) else None
+        name = motion.get("name")
+        tags = motion.get("tags")
         raw_score = tags.get("Distance") if isinstance(tags, dict) else None
         score = None
         if not isinstance(raw_score, bool) and isinstance(raw_score, (int, float)):
@@ -123,7 +121,7 @@ class TtmModule(_BaseModule):
                     score = numeric_score
         return LibrarySearchResult(
             character_id=character_id if character_id is not None else UthanaCharacters.tar,
-            motion_id=motion_id,
+            motion_id=motion["id"],
             name=name if isinstance(name, str) else None,
             match_score=score,
         )
@@ -172,9 +170,13 @@ class TtmModule(_BaseModule):
             "fast": fast,
         }
         data = await self._client._graphql(
-            q.CREATE_TEXT_TO_MOTION_JOB, variables, path="create_text_to_motion_job.job"
+            q.CREATE_TEXT_TO_MOTION_JOB,
+            variables,
+            path="create_text_to_motion_job.job",
+            submission_field="create_text_to_motion_job",
+            return_type=Job,
         )
-        return cast(Job, data)
+        return require_submission_id(data, "job")
 
     def create_job_sync(
         self,

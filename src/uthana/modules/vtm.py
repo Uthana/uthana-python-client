@@ -11,7 +11,7 @@ from ..graphql import q
 from ..models import models
 from ..types import VideoToMotionResult, VideoTrim, VtmModelType
 from ..utils import _validate_upload_limit, normalize_model_name, prepare_video_to_motion
-from ._base import _BaseModule
+from ._base import _BaseModule, require_submission_id
 
 VIDEO_UPLOAD_MAX_BYTES = 200 * 1024 * 1024
 
@@ -101,13 +101,15 @@ class VtmModule(_BaseModule):
         variables["model"] = normalize_model_name(
             model if model is not None else models.vtm.default
         )
-        return await self._client._graphql(
+        job = await self._client._graphql(
             _video_query(variables, trim),
             variables,
             upload=(filename, content),
             path="create_video_to_motion.job",
             return_type=VideoToMotionResult,
+            submission_field="create_video_to_motion",
         )
+        return require_submission_id(job, "job")
 
     def create_from_bytes_sync(
         self,

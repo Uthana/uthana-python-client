@@ -28,9 +28,33 @@ from ..types import (
     UthanaError,
 )
 from ..utils import _validate_upload_limit, prepare_create_character
-from ._base import _BaseModule
+from ._base import _BaseModule, submitted_record
 
 DEFAULT_IMAGE_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _preview_receipt(data: object, *, prompt: str | None = None) -> CharacterPreviewResult:
+    """Uploads return a single image. Prompt submissions return a list of choices."""
+    receipt = data if isinstance(data, dict) else {}
+    character_id = receipt.get("character_id")
+    images = receipt.get("images") if prompt is not None else [receipt.get("image")]
+    if (
+        not isinstance(character_id, str)
+        or not character_id.strip()
+        or not isinstance(images, list)
+        or not images
+        or not all(
+            isinstance(image, dict) and isinstance(image.get("key"), str) and image["key"].strip()
+            for image in images
+        )
+    ):
+        raise UthanaError(
+            502,
+            "Character preview returned an invalid character ID or image key. "
+            "Check existing work before resubmitting.",
+            kind="uncertain",
+        )
+    return CharacterPreviewResult(character_id=character_id, previews=images, prompt=prompt or "")
 
 
 class CharactersModule(_BaseModule):
@@ -82,6 +106,7 @@ class CharactersModule(_BaseModule):
                     )
                     data = await self._client._graphql(
                         *q.create_character(variables),
+                        submission_field="create_character",
                         upload=(f"{source_name}.{ext}", source),
                         timeout=timeout,
                         http_client=http_client,
@@ -179,6 +204,7 @@ class CharactersModule(_BaseModule):
             )
             data = await self._client._graphql(
                 *q.create_character(variables),
+                submission_field="create_character",
                 upload=(filename, content),
                 timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
                 http_client=http_client,
@@ -272,16 +298,17 @@ class CharactersModule(_BaseModule):
             q.CREATE_IMAGE_FROM_TEXT,
             {"prompt": prompt},
             path="create_image_from_text",
+            submission_field="create_image_from_text",
         )
-        data = data or {}
-        character_id, images = data.get("character_id", ""), data.get("images") or []
+        pending = _preview_receipt(data, prompt=prompt)
         if on_previews_ready is None:
-            return CharacterPreviewResult(character_id=character_id, previews=images, prompt=prompt)
-        raw = on_previews_ready(images)
-        key = (await raw) if inspect.iscoroutine(raw) else raw
-        if not key:
-            raise UthanaError(400, "No preview image selected")
-        return await self._finalize_from_image(character_id, key, name, prompt=prompt)
+            return pending
+        keys = {image["key"] for image in pending.previews}
+        raw = on_previews_ready(pending.previews)
+        key = (await raw) if inspect.isawaitable(raw) else raw
+        if not isinstance(key, str) or key not in keys:
+            raise UthanaError(400, "Select an image key from the returned previews")
+        return await self._finalize_from_image(pending.character_id, key, name, prompt=prompt)
 
     @overload
     def create_from_prompt_sync(
@@ -354,17 +381,12 @@ class CharactersModule(_BaseModule):
                     {"file": None},
                     upload=(os.path.basename(file), upload_content),
                     path="create_image_from_image",
+                    submission_field="create_image_from_image",
                     http_client=http_client,
                 )
-            data = data or {}
-            character_id = data.get("character_id", "")
-            image = data.get("image") or {}
-            if not character_id or not image.get("key"):
-                raise UthanaError(
-                    502, "Image upload returned no character or image key", kind="invalid_response"
-                )
+            pending = _preview_receipt(data)
             return await self._finalize_from_image(
-                character_id, image.get("key", ""), name, http_client=http_client
+                pending.character_id, pending.previews[0]["key"], name, http_client=http_client
             )
 
     def create_from_image_sync(
@@ -412,20 +434,11 @@ class CharactersModule(_BaseModule):
                 {"file": None},
                 upload=(os.path.basename(filename), content),
                 path="create_image_from_image",
+                submission_field="create_image_from_image",
                 timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
                 http_client=http_client,
             )
-        character_id = data.get("character_id") if isinstance(data, dict) else None
-        image = data.get("image") if isinstance(data, dict) else None
-        if (
-            not isinstance(character_id, str)
-            or not character_id
-            or not isinstance(image, dict)
-            or not isinstance(image.get("key"), str)
-            or not image["key"]
-        ):
-            raise UthanaError(502, "Invalid prepared image response", kind="invalid_response")
-        return CharacterPreviewResult(character_id=character_id, previews=[image], prompt="")
+        return _preview_receipt(data)
 
     def prepare_from_image_bytes_sync(
         self,
@@ -671,11 +684,11 @@ class CharactersModule(_BaseModule):
             q.CREATE_CHARACTER_FROM_IMAGE,
             variables,
             path="create_character_from_image",
+            submission_field="create_character_from_image",
             timeout=timeout,
             http_client=http_client,
         )
-        data = data or {}
         return CreateFromGeneratedImageResult(
-            character=data.get("character") or {},
+            character=submitted_record(data, "character"),
             auto_rig_confidence=data.get("auto_rig_confidence"),
         )

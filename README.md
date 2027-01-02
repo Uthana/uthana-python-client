@@ -85,11 +85,21 @@ explicit byte limit, `kind="uncertain"` means the write may have completed, but 
 receipt could not be read. Do not automatically resubmit: inspect the job or asset
 using any known ID, reconcile with the host's saved request record, or ask support
 if no receipt is available. A query/media overflow remains `kind="response_too_large"`.
-For image-to-pose, edits, mirroring, and library copies, a lost response, a server
-error (HTTP 5xx), or an unconfirmed GraphQL result also raises `kind="uncertain"`.
-Check recent jobs for pose or edit requests and existing motions for mirrors or
-library copies before retrying. Connection and pool failures before submission
-remain HTTPX exceptions.
+
+For text-to-motion, video-to-motion, image-to-pose, edits, mirroring, library
+copies, character uploads, and text-to-character, a lost response can mean the server accepted
+the submission. The client reports `kind="uncertain"` for redirects, HTTP 408,
+499 and 5xx responses, and unconfirmed GraphQL execution errors. It never
+automatically resubmits these requests. Connection and pool failures before
+submission remain HTTPX exceptions.
+
+- For edit, image-to-pose, video-to-motion, and `ttm.create_job` submissions,
+  check `(error.response_data or {}).get("job_id")` on an uncertain error.
+  If you have a job ID, call `await uthana_client.jobs.get(job_id)`.
+  Otherwise, check recent jobs.
+- For operations that return a motion or character directly, ignore any
+  top-level `job_id` in the response. Check your organization's assets instead.
+  A missing result doesn't prove the submission failed.
 
 Video uploads have a hard 200 MiB maximum, including byte snapshots and calls with `max_bytes=None`. A smaller `max_bytes` still applies. The API limits organizations without an active payment method or agreement to 50 MiB.
 
@@ -378,7 +388,9 @@ mirrored = await uthana_client.motions.mirror(motion_id, name="Left-handed swing
 print(mirrored["id"])
 ```
 
-Use the returned motion ID to preview the copy. If you omit `name`, Uthana adds `(mirrored)` to the source name. If the response is lost, check `await uthana_client.motions.list()` before paying for another copy. For synchronous code, use `motions.mirror_sync`.
+Use the returned motion ID to preview the copy. If you omit `name`, Uthana adds `(mirrored)` to the source name. For synchronous code, use `motions.mirror_sync`.
+
+If you lose the response, check your organization's motions with `await uthana_client.motions.list_paged(source="mine")`. Pass each `next_cursor` as `cursor`, keeping `source="mine"`, until the cursor is `None`. Compare names and creation times, then preview likely matches. This works even for short names like “Go” that you can't search for directly. A missing result doesn't confirm failure. Submitting again can create a second copy and charge you again.
 
 See [uthana.com/pricing](https://uthana.com/pricing) for current rates.
 
@@ -531,6 +543,12 @@ async def manage_characters():
 
 asyncio.run(manage_characters())
 ```
+
+For text-to-character, the client checks the character ID and preview keys before
+calling your picker. Return one of those keys to start generation. If the preview
+response is missing or incomplete, the client raises `UthanaError` with
+`kind="uncertain"` and stops before generation. Check existing work before
+submitting the prompt again.
 
 ### Resumable image-to-character integration
 
