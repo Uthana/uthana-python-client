@@ -423,13 +423,15 @@ async def test_unpollable_pose_response_is_uncertain(job: object) -> None:
         client.close()
 
 
-@pytest.mark.parametrize("fault", ["timeout", "gateway_timeout", "invalid_gzip"])
+@pytest.mark.parametrize("fault", ["timeout", "request_timeout", "gateway_timeout", "invalid_gzip"])
 async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
     requests: list[bytes] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request.content)
         if len(requests) == 1:
+            if fault == "request_timeout":
+                return httpx.Response(408, text="Request timeout")
             if fault == "gateway_timeout":
                 return httpx.Response(504, text="Upstream response was lost")
             if fault == "invalid_gzip":
@@ -450,7 +452,9 @@ async def test_pose_unknown_outcome_allows_explicit_replay(fault: str) -> None:
                 "pose.png", content=b64decode(_IMAGES["png"]), request_id="pose-01"
             )
         assert failure.value.kind == "uncertain"
-        assert failure.value.status_code == (504 if fault == "gateway_timeout" else 502)
+        assert failure.value.status_code == {"gateway_timeout": 504, "request_timeout": 408}.get(
+            fault, 502
+        )
         assert len(requests) == 1
         job = await client.itp.create_from_bytes(
             "pose.png", content=b64decode(_IMAGES["png"]), request_id="pose-01"
@@ -479,7 +483,9 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
 @pytest.mark.parametrize(
     ("path", "error_type", "data", "kind"),
     [
-        (None, None, None, "graphql"),
+        (..., None, None, "graphql"),
+        (None, None, None, "uncertain"),
+        (["unexpected_field"], None, None, "uncertain"),
         (None, None, {"create_image_to_pose": None}, "uncertain"),
         (["create_image_to_pose"], "PoseImageError", {"create_image_to_pose": None}, "graphql"),
         (
@@ -498,12 +504,13 @@ async def test_pose_connection_failure_is_preserved(error_type: type[httpx.Trans
     ],
 )
 async def test_pose_graphql_execution_errors(
-    path: list[str] | None, error_type: str | None, data: dict[str, object] | None, kind: str
+    path: object, error_type: str | None, data: dict[str, object] | None, kind: str
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        body: dict[str, object] = {
-            "errors": [{"message": "Pose error", "path": path, "type": error_type}],
-        }
+        error: dict[str, object] = {"message": "Pose error", "type": error_type}
+        if path is not ...:
+            error["path"] = path
+        body: dict[str, object] = {"errors": [error]}
         if data is not None:
             body["data"] = data
         return httpx.Response(200, json=body)

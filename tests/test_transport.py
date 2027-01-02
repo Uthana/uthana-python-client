@@ -173,10 +173,11 @@ async def test_http_failures_are_structured_and_never_redirected_or_retried(stat
     assert error.value.response_data == envelope
 
 
-async def test_huge_http_error_keeps_status_and_bounds_error_body():
+@pytest.mark.parametrize("limit", [32, 65536])
+async def test_huge_http_error_keeps_status_and_bounds_error_body(limit):
     stream = ChunkedStream([b"x" * 65536] * 20)
     client = make_client(
-        lambda request: httpx.Response(401, stream=stream), max_mutation_response_bytes=32
+        lambda request: httpx.Response(401, stream=stream), max_mutation_response_bytes=limit
     )
     try:
         with pytest.raises(UthanaError) as error:
@@ -185,7 +186,8 @@ async def test_huge_http_error_keeps_status_and_bounds_error_body():
         client.close()
     assert error.value.status_code == 401
     assert error.value.kind == "http"
-    assert len(error.value.message) == 32
+    assert error.value.response_truncated is (None if limit == 65536 else True)
+    assert len(error.value.message) == limit
     assert stream.consumed == 1
     assert stream.closed
 
@@ -225,15 +227,18 @@ async def test_graphql_errors_preserve_full_envelope_for_submission_classificati
     assert error.value.status_code == 400
 
 
+@pytest.mark.parametrize(
+    "query,kind", [("query{}", "invalid_response"), ("mutation{}", "uncertain")]
+)
 @pytest.mark.parametrize("body", [b"not-json", b"\xff", b"[]", b"null", b"{}", b'{"data":null}'])
-async def test_invalid_graphql_response_is_structured(body):
+async def test_invalid_graphql_response_is_structured(body: bytes, query: str, kind: str) -> None:
     client = make_client(lambda request: httpx.Response(200, content=body))
     try:
         with pytest.raises(UthanaError) as error:
-            await client._graphql("query{}")
+            await client._graphql(query)
     finally:
         client.close()
-    assert error.value.kind == "invalid_response"
+    assert error.value.kind == kind
     assert error.value.response_data is None
 
 
@@ -474,5 +479,122 @@ async def test_trial_job_limit_preserves_429_envelope_without_replaying(is_multi
         assert error.value.response_data == envelope
         assert error.value.kind == "http"
         assert len(requests) == 1
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("limit", [None, 256])
+@pytest.mark.parametrize("extra", [-1, 0, 1])
+async def test_edit_error_receipt_at_byte_limit(limit, extra):
+    body = httpx.Response(
+        400,
+        json={
+            "data": {"create_motion_edit_job": {"job": {"id": "J1", "status": "READY"}}},
+            "errors": [{"message": "partial"}],
+        },
+    ).content.rjust((limit or 65536) + extra)
+    stream = ChunkedStream([body[:-1], body[-1:]])
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(400, stream=stream)
+
+    client = make_client(handler, max_mutation_response_bytes=limit)
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == 400
+        assert exc.value.response_truncated is (extra > 0)
+        if extra > 0:
+            assert exc.value.response_data is None
+        else:
+            assert exc.value.response_data["job_id"] == "J1"
+        assert len(calls) == 1
+        assert stream.closed
+    finally:
+        client.close()
+
+
+async def test_non_strict_mutation_keeps_complete_error_in_bounded_prefix():
+    envelope = {"errors": [{"message": "Permission denied"}]}
+    content = httpx.Response(403, json=envelope).content.ljust(256)
+    client = make_client(
+        lambda request: httpx.Response(403, content=content), max_mutation_response_bytes=128
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.rename("m1", "Wave")
+        assert exc.value.kind == "http"
+        assert exc.value.response_data == envelope
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("media_type", "body", "kind"),
+    [
+        ("application/graphql-response+json; charset=utf-8", b"", "uncertain"),
+        ("application/graphql-response+json", b"{}", "uncertain"),
+        ("application/graphql-response+json", b'{"message":"bad"}', "uncertain"),
+        ("application/json", b"{}", "uncertain"),
+        ("application/json", b"invalid", "uncertain"),
+        ("application/json", b"[]", "uncertain"),
+        ("text/plain", b' {"data":', "uncertain"),
+        ("text/plain", b'\xef\xbb\xbf {"data":', "uncertain"),
+        ("text/plain", b"Bad request", "http"),
+    ],
+)
+async def test_edit_http_error_with_unreadable_json(media_type, body, kind):
+    def handler(request):
+        return httpx.Response(400, content=body, headers={"Content-Type": media_type})
+
+    client = make_client(handler)
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == kind
+        assert exc.value.status_code == 400
+        assert exc.value.response_truncated is False
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+async def test_paid_redirect_is_uncertain_without_following_or_replaying(status):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(status, headers={"Location": "/receipt"})
+
+    client = make_client(handler)
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == status
+        assert len(calls) == 1
+    finally:
+        client.close()
+
+
+async def test_paid_error_overflow_stops_before_stalled_read():
+    class StalledStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"x" * 256
+            yield b"x"
+            raise httpx.ReadTimeout("Server stalled after exceeding the limit")
+
+    client = make_client(
+        lambda request: httpx.Response(400, stream=StalledStream()), max_mutation_response_bytes=256
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == 400
+        assert exc.value.response_truncated is True
     finally:
         client.close()

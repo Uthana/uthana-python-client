@@ -44,6 +44,8 @@ class CharactersModule(_BaseModule):
         front_facing: bool | None = None,
         rerig_target: str | None = None,
         include_fingers: bool | None = None,
+        auto_rig_strip_namespace: bool | None = None,
+        auto_rig_feet_on_floor: bool | None = None,
         name: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_bytes: int | None = None,
@@ -59,7 +61,13 @@ class CharactersModule(_BaseModule):
             raise UthanaError(400, "file is required (.glb or .fbx)")
         _validate_upload_limit(max_bytes)
         variables, source_name, ext, _ = prepare_create_character(
-            file, auto_rig, front_facing, rerig_target, include_fingers
+            file,
+            auto_rig,
+            front_facing,
+            rerig_target,
+            include_fingers,
+            auto_rig_strip_namespace,
+            auto_rig_feet_on_floor,
         )
         if name is not None:
             variables["name"] = name
@@ -73,8 +81,7 @@ class CharactersModule(_BaseModule):
                         http_client=http_client,
                     )
                     data = await self._client._graphql(
-                        q.CREATE_CHARACTER,
-                        variables,
+                        *q.create_character(variables),
                         upload=(f"{source_name}.{ext}", source),
                         timeout=timeout,
                         http_client=http_client,
@@ -89,6 +96,8 @@ class CharactersModule(_BaseModule):
             front_facing=front_facing,
             rerig_target=rerig_target,
             include_fingers=include_fingers,
+            auto_rig_strip_namespace=auto_rig_strip_namespace,
+            auto_rig_feet_on_floor=auto_rig_feet_on_floor,
             timeout=timeout,
             max_bytes=max_bytes,
         )
@@ -101,6 +110,8 @@ class CharactersModule(_BaseModule):
         front_facing: bool | None = None,
         rerig_target: str | None = None,
         include_fingers: bool | None = None,
+        auto_rig_strip_namespace: bool | None = None,
+        auto_rig_feet_on_floor: bool | None = None,
         name: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_bytes: int | None = None,
@@ -113,6 +124,8 @@ class CharactersModule(_BaseModule):
                 front_facing=front_facing,
                 rerig_target=rerig_target,
                 include_fingers=include_fingers,
+                auto_rig_strip_namespace=auto_rig_strip_namespace,
+                auto_rig_feet_on_floor=auto_rig_feet_on_floor,
                 name=name,
                 timeout=timeout,
                 max_bytes=max_bytes,
@@ -129,6 +142,8 @@ class CharactersModule(_BaseModule):
         front_facing: bool | None = None,
         rerig_target: str | None = None,
         include_fingers: bool | None = None,
+        auto_rig_strip_namespace: bool | None = None,
+        auto_rig_feet_on_floor: bool | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_bytes: int | None = 128 * 1024 * 1024,
     ) -> CreateCharacterResult:
@@ -155,14 +170,15 @@ class CharactersModule(_BaseModule):
             "auto_rig_front_facing": front_facing,
             "rerig_target": rerig_target,
             "include_fingers": include_fingers,
+            "auto_rig_strip_namespace": auto_rig_strip_namespace,
+            "auto_rig_feet_on_floor": auto_rig_feet_on_floor,
         }
         async with self._client._upload_http_client() as http_client:
             await self._client.org._check_upload_size(
                 "character_mesh", len(content), timeout=timeout, http_client=http_client
             )
             data = await self._client._graphql(
-                q.CREATE_CHARACTER,
-                variables,
+                *q.create_character(variables),
                 upload=(filename, content),
                 timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
                 http_client=http_client,
@@ -179,6 +195,8 @@ class CharactersModule(_BaseModule):
         front_facing: bool | None = None,
         rerig_target: str | None = None,
         include_fingers: bool | None = None,
+        auto_rig_strip_namespace: bool | None = None,
+        auto_rig_feet_on_floor: bool | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_bytes: int | None = 128 * 1024 * 1024,
     ) -> CreateCharacterResult:
@@ -192,6 +210,8 @@ class CharactersModule(_BaseModule):
                 front_facing=front_facing,
                 rerig_target=rerig_target,
                 include_fingers=include_fingers,
+                auto_rig_strip_namespace=auto_rig_strip_namespace,
+                auto_rig_feet_on_floor=auto_rig_feet_on_floor,
                 timeout=timeout,
                 max_bytes=max_bytes,
             )

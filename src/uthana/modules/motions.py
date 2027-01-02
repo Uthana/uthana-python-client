@@ -23,6 +23,7 @@ from ..types import (
     DEFAULT_OUTPUT_FORMAT,
     AssetOrder,
     AssetSource,
+    Job,
     Motion,
     MotionDownloadRecord,
     MotionPage,
@@ -34,7 +35,7 @@ from ..types import (
     UthanaCharacters,
     UthanaError,
 )
-from ._base import _BaseModule
+from ._base import _BaseModule, paid_submission
 
 # The backend waits up to 600 seconds for the GPU robot retarget job before it responds.
 ROBOT_DOWNLOAD_TIMEOUT = httpx.Timeout(660.0, connect=15.0)
@@ -157,6 +158,52 @@ class MotionsModule(_BaseModule):
         """Get the motion-viewer catalog and authenticated organization ID (sync)."""
         return asyncio.run(self.catalog())
 
+    async def create_edit_job(
+        self,
+        motion_id: str,
+        prompt: str,
+        *,
+        character_id: str | None = None,
+    ) -> Job:
+        """Submit a paid edit and keep the job ID to check progress."""
+        if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 2000 or "\x00" in prompt:
+            raise ValueError("Enter an edit of 1 to 2000 characters without NUL")
+        with paid_submission("create_motion_edit_job"):
+            submission = await self._client._graphql(
+                q.CREATE_MOTION_EDIT_JOB,
+                {
+                    "motion_id": motion_id,
+                    "prompt": prompt.strip(),
+                    "character_id": character_id,
+                },
+                path="create_motion_edit_job",
+            )
+        job = submission.get("job") if isinstance(submission, dict) else None
+        if not isinstance(job, dict):
+            job = {}
+        job_id = job.get("id")
+        if not isinstance(job_id, str) or not job_id.strip():
+            raise UthanaError(502, "Edit submission could not be confirmed", kind="uncertain")
+        status = job.get("status")
+        if not isinstance(status, str) or not status.strip():
+            raise UthanaError(
+                502,
+                "Edit status was missing. Poll the returned job ID before resubmitting.",
+                kind="uncertain",
+                response_data={"job_id": job_id},
+            )
+        return Job(id=job_id, status=status)
+
+    def create_edit_job_sync(
+        self,
+        motion_id: str,
+        prompt: str,
+        *,
+        character_id: str | None = None,
+    ) -> Job:
+        """Submit an edit and return the job for jobs.wait_sync()."""
+        return asyncio.run(self.create_edit_job(motion_id, prompt, character_id=character_id))
+
     async def trim(self, motion_id: str, start: float, end: float, name: str) -> Motion:
         """Create a trimmed motion from normalized start/end fractions without looping.
 
@@ -183,6 +230,55 @@ class MotionsModule(_BaseModule):
     def trim_sync(self, motion_id: str, start: float, end: float, name: str) -> Motion:
         """Create a trimmed motion without enabling looping (sync)."""
         return asyncio.run(self.trim(motion_id, start, end, name))
+
+    async def mirror(
+        self,
+        motion_id: str,
+        name: str | None = None,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+    ) -> Motion:
+        """Create a left-to-right mirrored copy of a motion as a new motion.
+
+        Left and right swap, so a right-handed action becomes left-handed. The source is kept,
+        and the copy has the same length. Omit ``name`` to use the source name followed by
+        ``(mirrored)``. Charged per second of output. Omitted/``None`` timeout uses
+        360-second HTTP phase limits with a 15-second connect limit. No retries.
+        """
+        if not isinstance(motion_id, str) or not motion_id.strip():
+            raise ValueError("motion_id must be a non-empty string")
+        if name is not None and (not isinstance(name, str) or not name.strip()):
+            raise ValueError("name must be a non-empty string when provided")
+        with paid_submission("mirror_motion"):
+            motion = await self._client._graphql(
+                q.MIRROR_MOTION,
+                {"motion_id": motion_id, "motion_name": name},
+                path="mirror_motion.motion",
+                return_type=Motion,
+                timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
+            )
+        if (
+            not isinstance(motion, dict)
+            or not isinstance(motion.get("id"), str)
+            or not motion["id"].strip()
+        ):
+            raise UthanaError(
+                502,
+                "The operation returned no motion ID and may have succeeded. "
+                "Inspect existing work before resubmitting.",
+                kind="uncertain",
+            )
+        return motion
+
+    def mirror_sync(
+        self,
+        motion_id: str,
+        name: str | None = None,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+    ) -> Motion:
+        """Create a left-to-right mirrored copy of a motion (sync)."""
+        return asyncio.run(self.mirror(motion_id, name, timeout=timeout))
 
     async def stitch(
         self,

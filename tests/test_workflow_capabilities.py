@@ -47,6 +47,41 @@ def multipart(request: httpx.Request) -> tuple[dict, dict, bytes, str]:
     return json.loads(operation_bytes), json.loads(mapping_bytes), content, filename
 
 
+def test_edit_returns_job() -> None:
+    job = {"id": "j1", "status": "READY"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert "create_motion_edit_job(" in body["query"]
+        assert body["variables"] == {
+            "motion_id": "m1",
+            "prompt": "Wave higher",
+            "character_id": "c1",
+        }
+        return httpx.Response(200, json={"data": {"create_motion_edit_job": {"job": job}}})
+
+    client = client_for(handler)
+    assert client.motions.create_edit_job_sync("m1", " Wave higher ", character_id="c1") == job
+
+
+@pytest.mark.asyncio
+async def test_edit_rejects_invalid_prompt_and_handles_unconfirmed_job() -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": {"create_motion_edit_job": {"job": {}}}})
+
+    client = client_for(handler)
+    for prompt in [" ", "bad\x00", "a" * 2001]:
+        with pytest.raises(ValueError):
+            await client.motions.create_edit_job("m1", prompt)
+    with pytest.raises(UthanaError) as error:
+        await client.motions.create_edit_job("m1", "Wave higher")
+    assert error.value.kind == "uncertain"
+    assert len(requests) == 1
+
+
 @pytest.mark.asyncio
 async def test_motion_metadata_catalog_and_trim_contracts() -> None:
     requests = []
@@ -710,3 +745,249 @@ async def test_pose_upload_snapshot(tmp_path: Path) -> None:
         "id": "job1"
     }
     client.close()
+
+
+@pytest.mark.parametrize(
+    "field", ["create_motion_edit_job", "mirror_motion", "create_text_to_motion"]
+)
+@pytest.mark.parametrize(
+    "failure", ["read", "gateway", "malformed", "execution", "validation", "denied", "connect"]
+)
+async def test_paid_submission_outcomes(field: str, failure: str) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert field in json.loads(request.content)["query"]
+        if failure == "read":
+            raise httpx.ReadTimeout("lost", request=request)
+        if failure == "connect":
+            raise httpx.ConnectTimeout("not sent", request=request)
+        if failure == "malformed":
+            return httpx.Response(200, content=b"not-json")
+        if failure == "gateway":
+            return httpx.Response(502)
+        if failure == "denied":
+            return httpx.Response(
+                200,
+                json={
+                    "data": None,
+                    "errors": [
+                        {"message": "denied", "type": "UserAccessRequired", "path": [field]}
+                    ],
+                },
+            )
+        if failure == "validation":
+            return httpx.Response(200, json={"errors": [{"message": "invalid variable"}]})
+        result = "job" if field == "create_motion_edit_job" else "motion"
+        return httpx.Response(
+            200, json={"data": None, "errors": [{"message": "lost", "path": [field, result, "id"]}]}
+        )
+
+    client = client_for(handler)
+    try:
+        with pytest.raises(httpx.ConnectTimeout if failure == "connect" else UthanaError) as exc:
+            if field == "mirror_motion":
+                await client.motions.mirror("m1")
+            elif field == "create_motion_edit_job":
+                await client.motions.create_edit_job("m1", "wave")
+            else:
+                await client.ttm.copy_from_library("wave")
+        if failure != "connect":
+            assert exc.value.kind == (
+                "graphql" if failure in ("validation", "denied") else "uncertain"
+            )
+        assert calls == 1
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("bound", [None, 100])
+@pytest.mark.parametrize("strip", [None, True, False])
+@pytest.mark.parametrize("floor", [None, True, False])
+async def test_character_rig_options(
+    tmp_path: Path, bound: int | None, strip: bool | None, floor: bool | None
+) -> None:
+    path = tmp_path / "mesh.glb"
+    path.write_bytes(b"glTF" + b"0" * 30)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        operation = multipart(request)[0]
+        for key, expected in (
+            ("auto_rig_strip_namespace", strip),
+            ("auto_rig_feet_on_floor", floor),
+        ):
+            if expected is None:
+                assert key not in operation["variables"]
+                assert key not in operation["query"]
+                continue
+            assert f"${key}: Boolean" in operation["query"]
+            assert operation["variables"][key] is expected
+            assert f"{key}: ${key}" in operation["query"]
+        return httpx.Response(
+            200, json={"data": {"create_character": {"character": {"id": "c1", "name": "mesh"}}}}
+        )
+
+    client = client_for(handler)
+    try:
+        await client.characters.create_from_file(
+            str(path),
+            max_bytes=bound,
+            auto_rig_strip_namespace=strip,
+            auto_rig_feet_on_floor=floor,
+        )
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@pytest.mark.parametrize(
+    "errors",
+    [
+        "upstream failure",
+        [None],
+        [{}],
+        [{"message": " "}],
+        [{"message": "lost", "path": ["create_motion_edit_job", "job", "id"]}],
+    ],
+)
+async def test_invalid_paid_error_response_is_uncertain(status: int, errors: object) -> None:
+    client = client_for(lambda request: httpx.Response(status, json={"errors": errors}))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("status", [None, " ", 1])
+async def test_missing_edit_status_preserves_job_id(status: object) -> None:
+    job = {"id": "j1", "status": status}
+    client = client_for(
+        lambda request: httpx.Response(200, json={"data": {"create_motion_edit_job": {"job": job}}})
+    )
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.response_data == {"job_id": "j1"}
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("job_id", ["j1", None, " ", 7])
+async def test_edit_recovery_uses_only_the_returned_job(job_id: object) -> None:
+    envelope = {
+        "job_id": "unrelated",
+        "data": {"create_motion_edit_job": {"job": {"id": job_id}}},
+        "errors": [{"message": "failed", "path": ["create_motion_edit_job", "job", "status"]}],
+    }
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        result = exc.value.response_data
+        assert result["data"] == envelope["data"] and result["errors"] == envelope["errors"]
+        assert result.get("job_id") == ("j1" if job_id == "j1" else None)
+    finally:
+        client.close()
+
+
+def test_library_search_sync_honors_async_override() -> None:
+    client = client_for(lambda request: pytest.fail("Unexpected billable submission"))
+    with patch.object(client.ttm, "library_search", new_callable=AsyncMock) as search:
+        assert client.ttm.library_search_sync("wave", character_id="cAva") is search.return_value
+        search.assert_awaited_once_with("wave", character_id="cAva")
+
+
+@pytest.mark.parametrize("errors", [False, None, {}, [], "", 0])
+async def test_invalid_errors_with_edit_receipt_still_require_recovery(errors: object) -> None:
+    job = {"id": "j1", "status": "QUEUED"}
+    envelope = {"data": {"create_motion_edit_job": {"job": job}}, "errors": errors}
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.response_data["job_id"] == "j1"
+    finally:
+        client.close()
+
+
+async def test_update_accepts_receipt_with_empty_errors() -> None:
+    motion = {"id": "m1", "name": "Wave"}
+    envelope = {"data": {"update_motion": {"motion": motion}}, "errors": []}
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        assert await client.motions.rename("m1", "Wave") == motion
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("data", [[], False, "invalid", {}, {"other": None}])
+async def test_malformed_data_prevents_confirmed_edit_rejection(data: object) -> None:
+    error = {
+        "message": "Balance",
+        "type": "InsufficientBalance",
+        "path": ["create_motion_edit_job"],
+    }
+    envelope = {"data": data, "errors": [error]}
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("field", ["mirror_motion", "create_motion_edit_job"])
+@pytest.mark.parametrize("shape", ["absent", "root_null", "field_null"])
+async def test_paid_execution_rejection_requires_explicit_null(field: str, shape: str) -> None:
+    error = {"message": "Balance", "type": "InsufficientBalance", "path": [field]}
+    envelope: dict = {"errors": [error]}
+    if shape != "absent":
+        envelope["data"] = None if shape == "root_null" else {field: None}
+    client = client_for(lambda request: httpx.Response(200, json=envelope))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            if field == "mirror_motion":
+                await client.motions.mirror("m1")
+            else:
+                await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == ("uncertain" if shape == "absent" else "graphql")
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        ({"data": None}, "uncertain"),
+        ({"data": {"create_motion_edit_job": None}}, "uncertain"),
+        ({"message": "Bad request"}, "http"),
+    ],
+)
+async def test_http_rejection_without_graphql_errors(body: dict, kind: str) -> None:
+    client = client_for(lambda request: httpx.Response(400, json=body))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == kind
+        assert exc.value.status_code == 400
+    finally:
+        client.close()
+
+
+async def test_edit_request_timeout_is_uncertain() -> None:
+    client = client_for(lambda request: httpx.Response(408, text="Request timeout"))
+    try:
+        with pytest.raises(UthanaError) as exc:
+            await client.motions.create_edit_job("m1", "wave")
+        assert exc.value.kind == "uncertain"
+        assert exc.value.status_code == 408
+    finally:
+        client.close()

@@ -75,14 +75,20 @@ mutation CreateTextToMotion(
 }
 """
 
-    CREATE_CHARACTER = """
+    @staticmethod
+    def create_character(variables: dict) -> tuple[str, dict]:
+        """Only require schema support for rig options the caller requested."""
+        options = ("auto_rig_strip_namespace", "auto_rig_feet_on_floor")
+        supplied = [key for key in options if variables.get(key) is not None]
+        query = """
 mutation CreateCharacter(
     $name: String!,
     $file: Upload!,
     $auto_rig: Boolean,
     $auto_rig_front_facing: Boolean,
     $rerig_target: String,
-    $include_fingers: Boolean
+    $include_fingers: Boolean,
+    %(declarations)s
 ) {
     create_character(
         name: $name,
@@ -90,7 +96,8 @@ mutation CreateCharacter(
         auto_rig: $auto_rig,
         auto_rig_front_facing: $auto_rig_front_facing,
         rerig_target: $rerig_target,
-        include_fingers: $include_fingers
+        include_fingers: $include_fingers,
+        %(arguments)s
     ) {
         character {
             id
@@ -100,7 +107,11 @@ mutation CreateCharacter(
         message
     }
 }
-"""
+""" % {
+            "declarations": ",\n    ".join(f"${key}: Boolean" for key in supplied),
+            "arguments": ",\n        ".join(f"{key}: ${key}" for key in supplied),
+        }
+        return query, {k: v for k, v in variables.items() if k not in options or v is not None}
 
     CREATE_IMAGE_TO_POSE = """
 mutation CreateImagePose(
@@ -213,6 +224,20 @@ query MotionDownloads {
         motion_id character_id secs created
         motion { id name org_id created updated }
     }
+}
+"""
+
+    CREATE_MOTION_EDIT_JOB = """
+mutation CreateMotionEditJob(
+  $motion_id: ID!, $prompt: String!, $character_id: ID
+) {
+  create_motion_edit_job(
+    motion_id: $motion_id
+    prompt: $prompt
+    character_id: $character_id
+  ) {
+    job { id status }
+  }
 }
 """
 
@@ -489,6 +514,14 @@ mutation TrimMotion($motion_id: String!, $name: String!, $start: Float!, $end: F
     trim_and_loop_motion(
         motion_id: $motion_id, motion_name: $name, start: $start, end: $end, loop: false
     ) {
+        motion { id name }
+    }
+}
+"""
+
+    MIRROR_MOTION = """
+mutation MirrorMotion($motion_id: String!, $motion_name: String) {
+    mirror_motion(motion_id: $motion_id, motion_name: $motion_name) {
         motion { id name }
     }
 }

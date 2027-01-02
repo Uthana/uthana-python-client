@@ -220,6 +220,19 @@ class Uthana:
             raise ValueError("Response byte limits must be positive integers or None")
 
     @staticmethod
+    def _invalid_error_body(response: httpx.Response, body: bytes, envelope: dict | None) -> bool:
+        media_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if envelope is not None:
+            if media_type == "application/graphql-response+json":
+                return "data" not in envelope and "errors" not in envelope
+            return not envelope
+        return (
+            media_type == "application/json"
+            or media_type.endswith("+json")
+            or body.decode("utf-8-sig", errors="replace").lstrip().startswith(("{", "["))
+        )
+
+    @staticmethod
     def _error_response_data(body: bytes) -> dict | None:
         try:
             result = json.loads(body)
@@ -266,6 +279,7 @@ class Uthana:
         *,
         max_bytes: int | None = None,
         mutating: bool = False,
+        strict_errors: bool = False,
         http_client: httpx.AsyncClient | None = None,
         deadline: float | None = None,
         **kwargs,
@@ -338,13 +352,21 @@ class Uthana:
                         # Only this response has finished the HTTPX authorization flow.
                         policy_status = response.status_code
                     body = bytearray()
-                    # Retain the known HTTP status even if an error page is enormous. Successful
-                    # response limits are strict; error descriptions are bounded and may truncate.
+                    # A partial HTTP error may hide a paid job receipt. Check for
+                    # overflow, including a separate chunk after an exact fit.
+                    truncated: bool | None = False
                     error_limit = min(max_bytes, 65536) if max_bytes is not None else 65536
-                    async for part in response.aiter_bytes(chunk_size=65536):
+                    # Inspect paid error bytes as they arrive, even if the server stalls before EOF.
+                    chunk_size = None if strict_errors and not response.is_success else 65536
+                    async for part in response.aiter_bytes(chunk_size=chunk_size):
                         if not response.is_success:
-                            body.extend(part[: error_limit - len(body)])
-                            if len(body) >= error_limit:
+                            remaining = error_limit - len(body)
+                            body.extend(part[:remaining])
+                            if len(part) > remaining:
+                                truncated = True
+                                break
+                            if not strict_errors and len(body) == error_limit:
+                                truncated = None  # Stop without waiting for EOF.
                                 break
                         else:
                             if max_bytes is not None and len(part) > max_bytes - len(body):
@@ -362,11 +384,27 @@ class Uthana:
                             body.extend(part)
                     data = bytes(body)
                     if not response.is_success:
+                        envelope = (
+                            None if strict_errors and truncated else self._error_response_data(data)
+                        )
+                        if (
+                            strict_errors
+                            and not truncated
+                            and self._invalid_error_body(response, data, envelope)
+                        ):
+                            raise UthanaError(
+                                response.status_code,
+                                "Unreadable submission response. Check existing jobs or motions "
+                                "before resubmitting.",
+                                kind="uncertain",
+                                response_truncated=False,
+                            )
                         raise UthanaError(
                             response.status_code,
                             data.decode("utf-8", errors="replace"),
                             kind="http",
-                            response_data=self._error_response_data(data),
+                            response_data=envelope,
+                            response_truncated=truncated,
                         )
                     return data
 
@@ -468,20 +506,26 @@ class Uthana:
             kwargs["http_client"] = http_client
         if deadline is not None:
             kwargs["deadline"] = deadline
-        body = await self._request_bytes(
-            "POST", self.graphql_url, max_bytes=response_limit, mutating=mutating, **kwargs
+        strict_errors = query in (
+            q.CREATE_MOTION_EDIT_JOB,
+            q.CREATE_IMAGE_TO_POSE,
+            q.LIBRARY_SEARCH,
+            q.MIRROR_MOTION,
         )
-        try:
-            result = self._parse_graphql_response(body)
-        except UthanaError as error:
-            if mutating and error.kind == "invalid_response":
-                raise UthanaError(
-                    error.status_code,
-                    "The mutation returned an invalid response and may have succeeded. "
-                    "Inspect existing work before resubmitting.",
-                    kind="uncertain",
-                ) from error
-            raise
+        body = await self._request_bytes(
+            "POST",
+            self.graphql_url,
+            max_bytes=response_limit,
+            mutating=mutating,
+            strict_errors=strict_errors,
+            **kwargs,
+        )
+        result = self._validate_graphql_response(
+            self._error_response_data(body),
+            200,
+            mutating=mutating,
+            strict_errors=strict_errors,
+        )
         data = result["data"]
         if path is not None:
             default = path_default if path_default is not None else {}
@@ -497,21 +541,26 @@ class Uthana:
         return cast(dict, data)
 
     @staticmethod
-    def _parse_graphql_response(body: bytes, status_code: int = 200) -> dict:
-        return Uthana._validate_graphql_response(Uthana._error_response_data(body), status_code)
-
-    @staticmethod
-    def _validate_graphql_response(result: object, status_code: int) -> dict:
-        if not isinstance(result, dict):
-            raise UthanaError(status_code, "Invalid GraphQL response", kind="invalid_response")
-        if result.get("errors"):
+    def _validate_graphql_response(
+        result: object, status_code: int, *, mutating: bool = False, strict_errors: bool = False
+    ) -> dict:
+        if isinstance(result, dict) and (
+            result.get("errors") or (strict_errors and "errors" in result)
+        ):
             raise UthanaError(
                 400,
                 f"GraphQL errors: {result['errors']}",
                 kind="graphql",
                 response_data=result,
             )
-        if not isinstance(result.get("data"), dict):
+        if not isinstance(result, dict) or not isinstance(result.get("data"), dict):
+            if mutating:
+                raise UthanaError(
+                    status_code,
+                    "The mutation returned an invalid response and may have succeeded. "
+                    "Inspect existing work before resubmitting.",
+                    kind="uncertain",
+                )
             raise UthanaError(status_code, "Invalid GraphQL response", kind="invalid_response")
         return result
 
