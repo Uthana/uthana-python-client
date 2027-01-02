@@ -229,7 +229,7 @@ class Uthana:
         return (
             media_type == "application/json"
             or media_type.endswith("+json")
-            or body.lstrip().startswith((b"{", b"["))
+            or body.decode("utf-8-sig", errors="replace").lstrip().startswith(("{", "["))
         )
 
     @staticmethod

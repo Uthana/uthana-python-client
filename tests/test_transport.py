@@ -542,6 +542,7 @@ async def test_non_strict_mutation_keeps_complete_error_in_bounded_prefix():
         ("application/json", b"invalid", "uncertain"),
         ("application/json", b"[]", "uncertain"),
         ("text/plain", b' {"data":', "uncertain"),
+        ("text/plain", b'\xef\xbb\xbf {"data":', "uncertain"),
         ("text/plain", b"Bad request", "http"),
     ],
 )
