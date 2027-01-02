@@ -33,6 +33,25 @@ from ._base import _BaseModule, submitted_record
 DEFAULT_IMAGE_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
 
 
+def _image_receipt(data: object) -> tuple[str, dict]:
+    character_id = data.get("character_id") if isinstance(data, dict) else None
+    image = data.get("image") if isinstance(data, dict) else None
+    if (
+        not isinstance(character_id, str)
+        or not character_id.strip()
+        or not isinstance(image, dict)
+        or not isinstance(image.get("key"), str)
+        or not image["key"].strip()
+    ):
+        raise UthanaError(
+            502,
+            "Image upload returned no valid character ID or image key. "
+            "Check the upload before resubmitting.",
+            kind="uncertain",
+        )
+    return character_id, image
+
+
 class CharactersModule(_BaseModule):
     """Character management: upload, list, download, previews, rename, delete, and restore."""
 
@@ -359,15 +378,9 @@ class CharactersModule(_BaseModule):
                     submission_field="create_image_from_image",
                     http_client=http_client,
                 )
-            data = data or {}
-            character_id = data.get("character_id", "")
-            image = data.get("image") or {}
-            if not character_id or not image.get("key"):
-                raise UthanaError(
-                    502, "Image upload returned no character or image key", kind="invalid_response"
-                )
+            character_id, image = _image_receipt(data)
             return await self._finalize_from_image(
-                character_id, image.get("key", ""), name, http_client=http_client
+                character_id, image["key"], name, http_client=http_client
             )
 
     def create_from_image_sync(
@@ -419,16 +432,7 @@ class CharactersModule(_BaseModule):
                 timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
                 http_client=http_client,
             )
-        character_id = data.get("character_id") if isinstance(data, dict) else None
-        image = data.get("image") if isinstance(data, dict) else None
-        if (
-            not isinstance(character_id, str)
-            or not character_id
-            or not isinstance(image, dict)
-            or not isinstance(image.get("key"), str)
-            or not image["key"]
-        ):
-            raise UthanaError(502, "Invalid prepared image response", kind="invalid_response")
+        character_id, image = _image_receipt(data)
         return CharacterPreviewResult(character_id=character_id, previews=[image], prompt="")
 
     def prepare_from_image_bytes_sync(

@@ -685,10 +685,23 @@ async def test_missing_motion_raises_not_found(payload):
         client.close()
 
 
+@pytest.mark.parametrize("from_bytes", [True, False])
 @pytest.mark.parametrize(
-    "payload", [None, {}, {"character_id": "c1", "image": None}, {"image": {"key": "image1"}}]
+    "payload",
+    [
+        None,
+        {},
+        {"character_id": "c1", "image": None},
+        {"image": {"key": "image1"}},
+        {"character_id": " ", "image": {"key": "k1"}},
+        {"character_id": "c1", "image": {"key": " "}},
+        {"character_id": 1, "image": {"key": "k1"}},
+        {"character_id": "c1", "image": ["k1"]},
+    ],
 )
-async def test_image_upload_missing_receipt_never_starts_generation(tmp_path, payload):
+async def test_image_upload_missing_receipt_never_starts_generation(
+    tmp_path: Path, payload: object, from_bytes: bool
+) -> None:
     source = tmp_path / "reference.png"
     source.write_bytes(b"image")
     calls = []
@@ -699,9 +712,12 @@ async def test_image_upload_missing_receipt_never_starts_generation(tmp_path, pa
 
     client = client_for(handler)
     try:
-        with pytest.raises(UthanaError, match="no character or image key") as error:
-            await client.characters.create_from_image(str(source))
-        assert error.value.kind == "invalid_response"
+        with pytest.raises(UthanaError) as error:
+            if from_bytes:
+                await client.characters.prepare_from_image_bytes(source.name, source.read_bytes())
+            else:
+                await client.characters.create_from_image(str(source))
+        assert error.value.kind == "uncertain"
         assert len(calls) == 1
     finally:
         client.close()
