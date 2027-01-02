@@ -102,4 +102,5 @@ def paid_submission(field: str) -> Iterator[None]:
             "Submission was not confirmed. Check existing jobs or motions before resubmitting.",
             kind="uncertain",
             response_data=response,
+            response_truncated=error.response_truncated if isinstance(error, UthanaError) else None,
         ) from error

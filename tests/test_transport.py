@@ -506,6 +506,7 @@ async def test_edit_error_receipt_at_byte_limit(limit, extra):
             await client.motions.create_edit_job("m1", "wave")
         assert exc.value.kind == "uncertain"
         assert exc.value.status_code == 400
+        assert exc.value.response_truncated is (extra > 0)
         if extra > 0:
             assert exc.value.response_data is None
         else:
