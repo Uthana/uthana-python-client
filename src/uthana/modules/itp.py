@@ -8,7 +8,7 @@ from pathlib import Path
 from ..graphql import q
 from ..pose_image import MAX_POSE_IMAGE_BYTES, validate_pose_image_async
 from ..types import Job
-from ._base import _BaseModule, require_job_id
+from ._base import _BaseModule, require_submission_id
 
 MAX_MOTION_NAME_CHARACTERS = 200
 
@@ -81,4 +81,4 @@ class ItpModule(_BaseModule):
             return_type=Job,
             submission_field="create_image_to_pose",
         )
-        return require_job_id(job)
+        return require_submission_id(job, "job")

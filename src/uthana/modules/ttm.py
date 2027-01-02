@@ -17,10 +17,9 @@ from ..types import (
     TtmJobModelType,
     TtmModelType,
     UthanaCharacters,
-    UthanaError,
 )
 from ..utils import normalize_model_name
-from ._base import _BaseModule, require_job_id
+from ._base import _BaseModule, require_submission_id, submitted_record
 
 
 class TtmModule(_BaseModule):
@@ -59,17 +58,10 @@ class TtmModule(_BaseModule):
             path="create_text_to_motion",
             submission_field="create_text_to_motion",
         )
-        motion = data.get("motion") if isinstance(data, dict) else None
-        motion_id = motion.get("id") if isinstance(motion, dict) else None
-        if not isinstance(motion_id, str) or not motion_id.strip():
-            raise UthanaError(
-                502,
-                "Text-to-motion returned no valid ID. Check your motions before resubmitting.",
-                kind="uncertain",
-            )
+        motion = submitted_record(data, "motion")
         if character_id is None:
             character_id = UthanaCharacters.tar
-        return TextToMotionResult(character_id=character_id, motion_id=motion_id)
+        return TextToMotionResult(character_id=character_id, motion_id=motion["id"])
 
     def create_sync(
         self,
@@ -113,18 +105,10 @@ class TtmModule(_BaseModule):
             path="create_text_to_motion",
             submission_field="create_text_to_motion",
         )
-        motion = data.get("motion") if isinstance(data, dict) else None
-        motion_id = motion.get("id") if isinstance(motion, dict) else None
-        if not isinstance(motion_id, str) or not motion_id.strip():
-            raise UthanaError(
-                502,
-                "Library copy returned no motion ID and may have succeeded. "
-                "Inspect existing work before resubmitting.",
-                kind="uncertain",
-            )
+        motion = submitted_record(data, "motion")
         # A valid ID establishes the result; optional malformed metadata stays unknown.
-        name = motion.get("name") if isinstance(motion, dict) else None
-        tags = motion.get("tags") if isinstance(motion, dict) else None
+        name = motion.get("name")
+        tags = motion.get("tags")
         raw_score = tags.get("Distance") if isinstance(tags, dict) else None
         score = None
         if not isinstance(raw_score, bool) and isinstance(raw_score, (int, float)):
@@ -137,7 +121,7 @@ class TtmModule(_BaseModule):
                     score = numeric_score
         return LibrarySearchResult(
             character_id=character_id if character_id is not None else UthanaCharacters.tar,
-            motion_id=motion_id,
+            motion_id=motion["id"],
             name=name if isinstance(name, str) else None,
             match_score=score,
         )
@@ -192,7 +176,7 @@ class TtmModule(_BaseModule):
             submission_field="create_text_to_motion_job",
             return_type=Job,
         )
-        return require_job_id(data)
+        return require_submission_id(data, "job")
 
     def create_job_sync(
         self,

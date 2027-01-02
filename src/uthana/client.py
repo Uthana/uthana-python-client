@@ -24,7 +24,7 @@ from .modules import (
     TtmModule,
     VtmModule,
 )
-from .modules._base import paid_submission, submitted_character
+from .modules._base import paid_submission, submitted_record
 from .types import (
     DEFAULT_TIMEOUT,
     CreateCharacterResult,
@@ -616,7 +616,7 @@ class Uthana:
     def _build_character_output(self, *, result: dict, ext: str) -> CreateCharacterResult:
         """Parse create_character response into CreateCharacterResult."""
         submission = result["data"].get("create_character")
-        character_id = submitted_character(submission)["id"]
+        character_id = submitted_record(submission, "character")["id"]
 
         url = f"{self.base_url}/motion/bundle/{character_id}/character.{ext}"
         return CreateCharacterResult(

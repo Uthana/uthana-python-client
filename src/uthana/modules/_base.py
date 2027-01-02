@@ -4,13 +4,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 import httpx
 
-from ..types import Job, UthanaError
+from ..types import UthanaError
 
 if TYPE_CHECKING:
     from ..client import Uthana
@@ -101,8 +101,8 @@ def paid_submission(field: str) -> Iterator[None]:
             data = response.get("data")
             submission = data.get(field) if isinstance(data, dict) else None
             job = submission.get("job") if isinstance(submission, dict) else None
-            job_id = job.get("id") if isinstance(job, dict) else None
-            if isinstance(job_id, str) and job_id.strip():
+            job_id = submission_id(job)
+            if job_id is not None:
                 response["job_id"] = job_id
         raise UthanaError(
             status,
@@ -113,27 +113,27 @@ def paid_submission(field: str) -> Iterator[None]:
         ) from error
 
 
-def require_job_id(job: Job) -> Job:
-    job_id = job.get("id") if isinstance(job, dict) else None
-    if not isinstance(job_id, str) or not job_id.strip():
-        raise UthanaError(
-            502,
-            "Submission returned no valid job ID. Check existing jobs before resubmitting.",
-            kind="uncertain",
-        )
-    return job
+_Record = TypeVar("_Record", bound=Mapping[str, object])
+_Resource = Literal["job", "motion", "character"]
 
 
-def submitted_character(submission: object) -> dict:
-    character = submission.get("character") if isinstance(submission, dict) else None
-    if (
-        not isinstance(character, dict)
-        or not isinstance(character.get("id"), str)
-        or not character["id"].strip()
-    ):
+def submission_id(record: object) -> str | None:
+    record_id = record.get("id") if isinstance(record, dict) else None
+    return record_id if isinstance(record_id, str) and record_id.strip() else None
+
+
+def require_submission_id(record: _Record, resource: _Resource) -> _Record:
+    """Keep the original record and its metadata once we can identify the result."""
+    if submission_id(record) is None:
         raise UthanaError(
             502,
-            "Submission returned no valid ID. Check your characters before resubmitting.",
+            f"Submission returned no valid {resource} ID and may have succeeded. "
+            f"Check existing {resource}s before resubmitting.",
             kind="uncertain",
         )
-    return character
+    return record
+
+
+def submitted_record(submission: object, resource: _Resource) -> dict:
+    record = submission.get(resource) if isinstance(submission, dict) else None
+    return require_submission_id(record if isinstance(record, dict) else {}, resource)

@@ -28,7 +28,7 @@ from ..types import (
     UthanaError,
 )
 from ..utils import _validate_upload_limit, prepare_create_character
-from ._base import _BaseModule, submitted_character
+from ._base import _BaseModule, submitted_record
 
 DEFAULT_IMAGE_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
 
@@ -680,6 +680,6 @@ class CharactersModule(_BaseModule):
             http_client=http_client,
         )
         return CreateFromGeneratedImageResult(
-            character=submitted_character(data),
+            character=submitted_record(data, "character"),
             auto_rig_confidence=data.get("auto_rig_confidence"),
         )

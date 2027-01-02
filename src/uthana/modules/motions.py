@@ -35,7 +35,7 @@ from ..types import (
     UthanaCharacters,
     UthanaError,
 )
-from ._base import _BaseModule
+from ._base import _BaseModule, require_submission_id, submission_id, submitted_record
 
 # The backend waits up to 600 seconds for the GPU robot retarget job before it responds.
 ROBOT_DOWNLOAD_TIMEOUT = httpx.Timeout(660.0, connect=15.0)
@@ -178,12 +178,8 @@ class MotionsModule(_BaseModule):
             path="create_motion_edit_job",
             submission_field="create_motion_edit_job",
         )
-        job = submission.get("job") if isinstance(submission, dict) else None
-        if not isinstance(job, dict):
-            job = {}
-        job_id = job.get("id")
-        if not isinstance(job_id, str) or not job_id.strip():
-            raise UthanaError(502, "Edit submission could not be confirmed", kind="uncertain")
+        job = submitted_record(submission, "job")
+        job_id = job["id"]
         status = job.get("status")
         if not isinstance(status, str) or not status.strip():
             raise UthanaError(
@@ -257,18 +253,7 @@ class MotionsModule(_BaseModule):
             timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
             submission_field="mirror_motion",
         )
-        if (
-            not isinstance(motion, dict)
-            or not isinstance(motion.get("id"), str)
-            or not motion["id"].strip()
-        ):
-            raise UthanaError(
-                502,
-                "The operation returned no motion ID and may have succeeded. "
-                "Inspect existing work before resubmitting.",
-                kind="uncertain",
-            )
-        return motion
+        return require_submission_id(motion, "motion")
 
     def mirror_sync(
         self,
@@ -300,13 +285,8 @@ class MotionsModule(_BaseModule):
         )
         motion = result.get("motion") if isinstance(result, dict) else None
         resolved_steps = result.get("resolved_steps") if isinstance(result, dict) else None
-        is_valid_motion = (
-            isinstance(motion, dict)
-            and isinstance(motion_id := motion.get("id"), str)
-            and bool(motion_id.strip())
-        )
         has_valid_resolved_steps = isinstance(resolved_steps, list) and len(resolved_steps) == 2
-        if not is_valid_motion:
+        if submission_id(motion) is None:
             raise UthanaError(
                 200,
                 "Stitch returned an invalid motion: expected a motion object with a nonempty id",
@@ -359,18 +339,7 @@ class MotionsModule(_BaseModule):
             return_type=Motion,
             timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
         )
-        if (
-            not isinstance(motion, dict)
-            or not isinstance(motion.get("id"), str)
-            or not motion["id"].strip()
-        ):
-            raise UthanaError(
-                502,
-                "The operation returned no motion ID and may have succeeded. "
-                "Inspect existing work before resubmitting.",
-                kind="uncertain",
-            )
-        return motion
+        return require_submission_id(motion, "motion")
 
     def create_stitched_motion_sync(
         self,
@@ -453,18 +422,7 @@ class MotionsModule(_BaseModule):
             return_type=Motion,
             timeout=httpx.Timeout(360, connect=15) if timeout is None else timeout,
         )
-        if (
-            not isinstance(motion, dict)
-            or not isinstance(motion.get("id"), str)
-            or not motion["id"].strip()
-        ):
-            raise UthanaError(
-                502,
-                "The operation returned no motion ID and may have succeeded. "
-                "Inspect existing work before resubmitting.",
-                kind="uncertain",
-            )
-        return motion
+        return require_submission_id(motion, "motion")
 
     def create_looped_motion_sync(
         self,
